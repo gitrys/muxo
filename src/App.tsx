@@ -1,42 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
-import { APP_VERSION, commands, type LibraryFile_Serialize, type RestoreNotice } from "@/bindings";
-import { AppBanner } from "@/components/app-banner";
+import { FolderPlus } from "lucide-react";
+import { type LibraryFile_Serialize } from "@/bindings";
 import { FileListAside } from "@/components/file-list-aside";
-import { APP_PANEL_ID, AppTabs, TABS, tabId, type AppTab } from "@/components/app-tabs";
+import { APP_PANEL_ID, TABS, tabId } from "@/components/app-tabs";
 import { UsageView } from "@/components/usage-view";
 import { useUsageTracking } from "@/hooks/use-usage-tracking";
 import { AppDragPreview } from "@/components/app-drag-preview";
-import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
+import { FileDetails, SelectionDetails } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
-import { QuickEditDialog, RemoveFilesDialog, type FileMenuActions } from "@/components/file-list-menu";
-import { ApplyEditsDialog } from "@/components/apply-edits-dialog";
-import { RemuxCommandDialog } from "@/components/remux-command-dialog";
-import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
-import { SyncDialog } from "@/components/sync-dialog";
-import { OriginalLanguageDialog } from "@/components/original-language-dialog";
 import { OnlineSubtitlesTab, type OnlineRequest } from "@/components/online-subtitles/online-subtitles-tab";
 import { AudioSyncTab } from "@/components/audio-sync/audio-sync-tab";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
 import { PowerCountdown } from "@/components/power-countdown";
-import { ActivityCenter } from "@/components/activity-center";
 import { RemuxBar } from "@/components/remux-status";
-import { RestoreNoticeDialog } from "@/components/restore-notice-dialog";
-import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
+import { SettingsView } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
-import { OnTopToggle } from "@/components/on-top-toggle";
-import { ServerMenu } from "@/components/server-menu";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { ToolsPanel } from "@/components/tools-panel";
-import { Button } from "@/components/ui/button";
 import { useFileDrop } from "@/hooks/use-file-drop";
 import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLastWrite } from "@/hooks/use-last-write";
 import { GroupView } from "@/components/group-view";
 import { sevenZipUsable } from "@/lib/subdl";
-import { findGroup, groupFilesOf, groupTitle } from "@/lib/group-view";
+import { findGroup, groupFilesOf } from "@/lib/group-view";
 import { remuxChoice, type RemuxScope } from "@/lib/remux-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
@@ -45,11 +32,8 @@ import { useSubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { SubtitlesView } from "@/components/subtitles/subtitles-view";
 import { AssignSubtitlesDialog } from "@/components/subtitles/assign-subtitles-dialog";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
-import { openReleasePage, useAppUpdateAtStart } from "@/hooks/use-app-update";
+import { useAppUpdateAtStart } from "@/hooks/use-app-update";
 import { useActivityCenter } from "@/hooks/use-activity-center";
-import { useFinishAttention } from "@/hooks/use-finish-attention";
-import { useJobFailed } from "@/hooks/use-job-failed";
-import { useNotice } from "@/hooks/use-notice";
 import { usePower } from "@/hooks/use-power";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
 import { useRemux } from "@/hooks/use-remux";
@@ -57,57 +41,33 @@ import { useWork } from "@/hooks/use-work";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useServers } from "@/hooks/use-servers";
-import { rereadKeys } from "@/hooks/use-service-key";
 import { useZoomInput } from "@/hooks/use-zoom-input";
-import { ZoomIndicator } from "@/components/zoom-indicator";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
-import type { HistoryAction } from "@/lib/history";
-import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
 import { profileLanguages } from "@/lib/language-dialog";
-import type { TrackReveal } from "@/lib/linked";
 import {
-  EMPTY_HISTORY,
   HI_RULES,
-  jumped,
-  lastPlace,
   PAGE_HEAD,
-  placeHere,
-  placeName,
-  SERVER_LIST,
   JIMAKU_KEY, OPENSUBTITLES_KEY, SUBDL_KEY, SUBSOURCE_KEY,
-  SYNC_SETTINGS,
-  TMDB_KEY,
   placeForTrack,
   toolCard,
-  wentBack,
-  wentForward,
-  type NavHistory,
-  type OpenDialog,
-  type Place,
 } from "@/lib/navigation";
-import { useMouseHistory } from "@/hooks/use-mouse-history";
 import { useNoBrowserMenu } from "@/hooks/use-no-browser-menu";
-import { RULE_PAGES } from "@/lib/rule-draft";
-import { newUnnamedText } from "@/lib/seen-values";
-import { analysisStoppedNotice, footerView, tmdbStoppedNotice } from "@/lib/activity";
-import {
-  type CenterAction,
-  type CenterEntry,
-  centerCounts,
-  finishedTodayEntries,
-  needsYouEntries,
-  runningEntries,
-  systemStrip,
-} from "@/lib/activity-center";
-import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
-import { findSeason, type Season } from "@/lib/season-subtitles";
+import { footerView } from "@/lib/activity";
 import { sidebarStatus } from "@/lib/sidebar-status";
-import { batchRows, latestJobs, rowKey } from "@/lib/subtitle-batch";
+import { batchRows, latestJobs } from "@/lib/subtitle-batch";
 import { cn } from "@/lib/utils";
-import { messageOf, unwrap } from "@/lib/backend";
-import { showToast } from "@/lib/toasts";
+import { AppActivityCenter } from "@/components/app-activity-center";
+import { AppBanners } from "@/components/app-banners";
+import { AppHeader } from "@/components/app-header";
+import { MainDialogs } from "@/components/main-dialogs";
+import { RestoreNoticeAtStart } from "@/components/restore-notice-at-start";
+import { useAppNotices } from "@/hooks/use-app-notices";
+import { useMainDialogs } from "@/hooks/use-main-dialogs";
+import { useMainSelection } from "@/hooks/use-main-selection";
+import { useNavigation } from "@/hooks/use-navigation";
+import { mainActions } from "@/lib/main-actions";
 
 /**
  * Main window with its tabs (D26): Main has the file list (added by dialog or drop, kept across
@@ -119,71 +79,18 @@ export default function App() {
   const folders = useFolderSidebar();
   useNoPageSelectAll();
   const appUpdate = useAppUpdateAtStart();
-  const { files, error, addPaths } = library;
-  const [tab, setTab] = useState<AppTab>("main");
-  // Development build only: which controls are used, for the tab "Usage" (W2, D211).
-  useUsageTracking(tab);
+  const { files, addPaths } = library;
   /** "Search subtitles online" from the file list (D71): the file, counted so a repeat counts too. */
   const [onlineRequest, setOnlineRequest] = useState<OnlineRequest | null>(null);
   /** Files dropped on the Audio sync tab (D142), counted so a repeat counts too. */
   const [audioDrop, setAudioDrop] = useState<{ paths: string[]; seq: number } | null>(null);
-  const [view, setView] = useState<"files" | "tools">("files");
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  // A series or season shown on the right instead of one file (D126).
-  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
-  // The bulk editor instead of the episodes (D128), the default for a series or season (D128
-  // addendum); the choice stays while Muxo runs, also when another season is opened.
-  const [bulkEdit, setBulkEdit] = useState(true);
-  const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
-  // The links followed, to go back and forward through (D54 addendum, D80), and the track to show
-  // again once back.
-  const [history, setHistory] = useState<NavHistory>(EMPTY_HISTORY);
-  const [reveal, setReveal] = useState<{ path: string; track: TrackReveal } | null>(null);
-  const clearReveal = useCallback(() => setReveal(null), []);
-  // Mounts the series or season view anew when "Show in Main" shows a track in it (UI audit P8).
-  const [groupMount, setGroupMount] = useState(0);
-  /** A tab chosen by the user (or a drop): the way back of a link no longer applies. */
-  const showTab = useCallback((next: AppTab) => {
-    setHistory(EMPTY_HISTORY);
-    setTab(next);
-  }, []);
-  // Files that left the list leave the current file and the selection, in the state itself, not
-  // only when shown: else they came back selected when added again, and an add did not show the
-  // first new file because something still counted as selected (ta_01, D35).
-  const [listedFiles, setListedFiles] = useState(files);
-  if (listedFiles !== files) {
-    setListedFiles(files);
-    const kept = forgetRemoved(selectedPath, selection, removedPaths(listedFiles, files));
-    if (kept.current !== selectedPath) setSelectedPath(kept.current);
-    if (kept.selection !== selection) setSelection(kept.selection);
-    if (selectedGroup !== null && findGroup(files, selectedGroup) === null) setSelectedGroup(null);
-  }
-  // Whether the detail pane is empty now, read after an add (ta_01).
-  const nothingSelected = useRef(true);
-  useEffect(() => {
-    nothingSelected.current = selectedPath === null && selection.ids.size === 0 && selectedGroup === null;
-  }, [selectedPath, selection, selectedGroup]);
-  // After adding, the first new file is shown, unless the user already looks at one (ta_01).
-  const showAdded = useCallback((first: string | null) => {
-    if (first === null || !nothingSelected.current) return;
-    setView("files");
-    setSelectedPath(first);
-    setSelection({ ids: new Set(), anchor: first });
-  }, []);
-  // After a restore of the database (D192): what to set up again, asked once at the start.
-  const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null);
-  useEffect(() => {
-    unwrap(() => commands.restoreNotice(), "What the restore left to set up could not be read")
-      .then((notice) => {
-        if (notice === null) return;
-        if (notice.failed === null && notice.gaps.length === 0 && !notice.keysWaiting && !notice.listRestored) {
-          showToast("Database restored from the backup; nothing is left to set up.");
-          return;
-        }
-        setRestoreNotice(notice);
-      })
-      .catch((e: unknown) => showToast(messageOf(e), "warning"));
-  }, []);
+  const main = useMainSelection(files);
+  const { view, selectedPath, selection, showAdded } = main;
+  const dialogs = useMainDialogs();
+  const nav = useNavigation(files, main, dialogs);
+  const { tab, showTab, jump, back } = nav;
+  // Development build only: which controls are used, for the tab "Usage" (W2, D211).
+  useUsageTracking(tab);
   // The Subtitles tab (D74): what is ticked there, and the subtitle files waiting to be assigned.
   const subtitleBatch = useSubtitleBatch();
   const [assigning, setAssigning] = useState<string[] | null>(null);
@@ -229,13 +136,6 @@ export default function App() {
   const appearance = useAppearance();
   const zoomIndicator = useZoomInput(appearance.changeZoom);
   const servers = useServers();
-  // Kept here, so the chosen settings page stays when the tab changes.
-  const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
-  // A section of Settings to scroll to once shown, e.g. from a notice (D46); a card of the Tools
-  // view likewise (D80).
-  const [settingsAnchor, setSettingsAnchor] = useState<string | null>(null);
-  const [toolsAnchor, setToolsAnchor] = useState<string | null>(null);
-
   const selected = files.find((file) => file.path === selectedPath) ?? null;
   // Without the job system (jobs.error) the analysis runs on a thread and cannot be watched.
   const analysing = work.view.analysing || jobs.error !== null;
@@ -243,16 +143,8 @@ export default function App() {
   const lastWrite = useLastWrite(work.view);
   // The activity center in the bottom bar (D193): what ended shows there, not as a toast.
   const center = useActivityCenter();
-  // Syncing an added subtitle (D68): the dialog's subject; "Play" on its entry in the center.
-  const [syncFor, setSyncFor] = useState<{ path: string; trackId: number } | null>(null);
-  // The file whose mkvmerge command is shown (dry run, D90).
-  const [commandFor, setCommandFor] = useState<string | null>(null);
+  // The syncs started here: their audio track is known, for "Play" on their entry in the center.
   const synced = useSubtitleSynced();
-  const syncFile = syncFor === null ? null : (files.find((f) => f.path === syncFor.path) ?? null);
-  const syncTrack =
-    syncFile?.status.status === "ready" && syncFor !== null
-      ? (syncFile.status.tracks.find((t) => t.id === syncFor.trackId) ?? null)
-      : null;
   // Done files are hidden by default, as in the old app (Inventar 1.4); not kept across starts.
   const [showDone, setShowDone] = useState(false);
   // The quick filter of the file list (D41).
@@ -260,7 +152,7 @@ export default function App() {
   // Marks in the folder sidebar: in the list, done, already added (D55).
   const entryStatuses = useMemo(() => sidebarStatus(library.addedSubtitles, work, files), [library.addedSubtitles, work, files]);
   const isLocked = (file: LibraryFile_Serialize) => work.locked(file.path);
-  const shownGroup = view === "files" && selectedGroup !== null ? findGroup(files, selectedGroup) : null;
+  const shownGroup = view === "files" && main.selectedGroup !== null ? findGroup(files, main.selectedGroup) : null;
   // What the remux button takes: of the selected files, else of the shown series or season (D126),
   // else of all files the ones the backend calls ready (D221).
   const remuxSelected = selection.ids.size > 1;
@@ -277,21 +169,22 @@ export default function App() {
       : selected !== null && view === "files"
         ? "all"
         : "ready";
-  // A drop from the folder sidebar (D43): videos and folders into the list, subtitles to the file.
-  const applyDrop = (plan: DropPlan) => {
-    if (plan.addPaths.length > 0) void addPaths(plan.addPaths).then(showAdded);
-    if (plan.subtitlesTo !== null) void library.addSubtitleFiles(plan.subtitlesTo, plan.subtitles);
-    if (plan.toSeason !== null) openSeasonAdd(plan.toSeason.id, plan.toSeason.subtitles);
-  };
-  // Subtitles for the episodes of a season, assigned in a dialog (D60).
-  const [seasonAdd, setSeasonAdd] = useState<{ season: Season; subtitles: string[] } | null>(null);
-  function openSeasonAdd(seasonId: string, subtitles: string[]) {
-    const season = findSeason(files, seasonId, (f) => isLocked(f));
-    if (season !== null && subtitles.length > 0) setSeasonAdd({ season, subtitles });
-  }
-  // The file whose changes go to files with the same tracks (D62); null while its dialog is closed.
-  const [applyFrom, setApplyFrom] = useState<string | null>(null);
-  const applySource = applyFrom === null ? null : (files.find((f) => f.path === applyFrom) ?? null);
+  // Removing asks first unless switched off (Settings › Appearance, D118).
+  const confirmRemoval = appearance.appearance?.confirmRemoval ?? true;
+  const { applyDrop, askRemoveFiles, fileActions, fileMenuActions, stepHistory } = mainActions({
+    library,
+    remux,
+    jobs,
+    tmdb,
+    work,
+    subtitleBatch,
+    main,
+    dialogs,
+    nav,
+    shownGroup,
+    confirmRemoval,
+    onSearchOnline: (search) => setOnlineRequest((before) => ({ ...search, seq: (before?.seq ?? 0) + 1 })),
+  });
   // The folder sidebar adds without dragging (D44): menu, Enter, Alt+Enter, "Add this folder".
   const sidebarTargets: SidebarTargets = {
     files: files.map((f) => ({ path: f.path, name: f.name, locked: isLocked(f) })),
@@ -300,356 +193,12 @@ export default function App() {
     addSubtitles: (file, subtitles) => void library.addSubtitleFiles(file, subtitles),
     status: entryStatuses,
   };
-  // Removing asks first unless switched off (Settings › Appearance, D118).
-  const confirmRemoval = appearance.appearance?.confirmRemoval ?? true;
-  // The files whose removal from the list waits to be confirmed (D118); null while not asking.
-  const [removeFilesFor, setRemoveFilesFor] = useState<string[] | null>(null);
-  const removeFiles = removeFilesFor === null ? [] : files.filter((f) => removeFilesFor.includes(f.path));
-  /** Files out of the list from the menu or a button, after the question while it is on (D118). */
-  const askRemoveFiles = (paths: string[]) =>
-    confirmRemoval ? setRemoveFilesFor(paths) : void library.removeFiles(paths);
-  const fileActions: FileActions = {
-    drop: applyDrop,
-    remux: (path) => void remux.remux([path]),
-    // The command needs the output folder like the remux, so it asks for one first.
-    showRemuxCommand: (path) =>
-      void remux.ensureOutputDir(path).then((ready) => {
-        if (ready) setCommandFor(path);
-      }),
-    quickEdit: (path) => void remux.quickEdit([path]),
-    cancelJob: (id) => void jobs.cancelJob(id),
-    retryJob: (id) => void jobs.retryJob(id),
-    revealRemuxed: (path) => void remux.revealRemuxed(path),
-    // From the dialog "Original language" (`dialog`: its files): back opens it again (D80).
-    openTmdbSettings: (dialog) =>
-      jump(
-        { tab: "settings", page: "tmdb", anchor: TMDB_KEY },
-        dialog === undefined ? undefined : fromFile(dialog[0] ?? null, null, { kind: "language", paths: dialog }),
-      ),
-    openSetting: (page, anchor, from) =>
-      jump({ tab: "settings", page, anchor }, fromFile(from.path, { trackId: from.trackId, openRow: true }, null)),
-    openTool: (tool, from) =>
-      jump(
-        { tab: "main", view: "tools", anchor: toolCard(tool) },
-        fromFile(from.path, { trackId: from.trackId, openRow: true }, null),
-      ),
-    setOriginal: library.setOriginalLanguage,
-    setSeriesOriginal: library.setSeriesOriginalLanguage,
-    editTrack: library.editTrack,
-    moveTrack: (path, trackId, direction) => void library.moveTrack(path, trackId, direction),
-    revertEdits: (path, trackId) => void library.revertEdits(path, trackId),
-    applyEditsToOthers: setApplyFrom,
-    stepHistory: (action) => void stepHistory(action),
-    play: (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
-    extract: (path, trackId, mode) => void library.extractSubtitle(path, trackId, mode),
-    sync: (path, trackId) => setSyncFor({ path, trackId }),
-    openWorkingFolder: (path) => void library.openWorkingFolder(path),
-    reanalyze: (path) => void library.reanalyzeFiles([path]),
-    reveal: (path) => void library.revealFile(path),
-    remove: (path) => askRemoveFiles([path]),
-    addSubtitles: (path) => void library.addSubtitles(path),
-    removeSubtitle: (path, trackId) => void library.removeSubtitle(path, trackId),
-    restoreSubtitle: (path, trackId) => void library.restoreSubtitle(path, trackId),
-    // The editor of that row; "Back to Main" leads here again (UI audit P8).
-    editSubtitle: (path, trackId) => {
-      subtitleBatch.setEditing(rowKey(path, trackId));
-      jump({ tab: "subtitles" });
-    },
-  };
-
-  // The files the context menu's "Original language…" is for (D52); null while its dialog is closed.
-  const [languageFor, setLanguageFor] = useState<string[] | null>(null);
-  const languageFiles = languageFor === null ? [] : files.filter((f) => languageFor.includes(f.path));
-  // The files "Edit in place" from the menu waits to be confirmed for (D28, D52).
-  const [quickEditFor, setQuickEditFor] = useState<string[] | null>(null);
-  const quickEditFiles = quickEditFor === null ? [] : files.filter((f) => quickEditFor.includes(f.path));
-  // The right-click menu of the file list (D52): the same commands as the buttons in the details.
-  const fileMenuActions: FileMenuActions = {
-    remux: (paths) => void remux.remux(paths),
-    quickEdit: setQuickEditFor,
-    reanalyze: (paths) => void library.reanalyzeFiles(paths),
-    // One step of the history for all of them (D63).
-    revert: (paths) => void library.revertAllEdits(paths),
-    remove: askRemoveFiles,
-    originalLanguage: setLanguageFor,
-    confirmTmdb: (paths) => void tmdb.confirm(paths).catch((e: unknown) => showToast(messageOf(e), "warning")),
-    reveal: fileActions.reveal,
-    addSubtitle: fileActions.addSubtitles,
-    // A link, not a tab chosen by hand: back leads to the file list again (D80 addendum).
-    searchOnline: (path) => {
-      setOnlineRequest((before) => ({ kind: "file", path, seq: (before?.seq ?? 0) + 1 }));
-      jump({ tab: "online" });
-    },
-    addSubtitlesToSeason: (seasonId) =>
-      void library.pickSubtitleFiles().then((picked) => picked !== null && openSeasonAdd(seasonId, picked)),
-    searchSeasonOnline: (seasonId) => {
-      setOnlineRequest((before) => ({ kind: "season", id: seasonId, seq: (before?.seq ?? 0) + 1 }));
-      jump({ tab: "online" });
-    },
-  };
-
-  function changeSelection(path: string | null, next: MultiSelection) {
-    setView("files");
-    // Esc or a click into the empty list clear a selection; a shown series or season stays then.
-    if (path !== null || next.ids.size > 0) setSelectedGroup(null);
-    setSelectedPath(path);
-    setSelection(next);
-  }
-
-  /** Shows a series or season on the right instead of a file (D126). */
-  function showGroup(id: string) {
-    setView("files");
-    setSelectedGroup(id);
-    setSelectedPath(null);
-    setSelection(EMPTY_SELECTION);
-  }
-
-  // Undo and redo across all files (D63): afterwards the (first) file it changed is shown, so the
-  // change is seen where it happened.
-  const { stepHistory: stepLibraryHistory } = library;
-  async function stepHistory(action: HistoryAction) {
-    const paths = await stepLibraryHistory(action);
-    const shown = paths?.find((path) => files.some((f) => f.path === path));
-    // Inside a shown series or season the change is seen in its episode card (D126).
-    const inGroup = shownGroup !== null && shown !== undefined && groupFilesOf(shownGroup).some((f) => f.path === shown);
-    if (shown !== undefined && !inGroup) changeSelection(shown, { ids: new Set(), anchor: shown });
-  }
   useHistoryKeys(tab === "main", (action) => void stepHistory(action));
-
-  // Jumps by a link and the way back and forward (D54 addendum, D80).
-  /** Where the user is now, as a place to come back to. */
-  function currentPlace(): Place {
-    return placeHere(tab, view, settingsPage, selectedPath, selectedGroup);
-  }
-
-  /**
-   * The file in Main (with a track to show again, a dialog to open again) as a place; by default
-   * inside the series or season shown now, so the way back leads there again (D126).
-   */
-  function fromFile(
-    path: string | null,
-    track: TrackReveal | null,
-    dialog: OpenDialog | null,
-    group: string | null = selectedGroup,
-  ): Place {
-    return { tab: "main", view: "files", path, track, dialog, group };
-  }
-
-  /** Shows a place; a file no longer listed leaves Main as it is, a dialog of it stays closed. */
-  function goTo(place: Place) {
-    if (place.tab === "settings") {
-      setSettingsPage(place.page);
-      setSettingsAnchor(place.anchor);
-      setTab("settings");
-      return;
-    }
-    // These tabs keep their own state; showing them is enough.
-    if (place.tab === "subtitles" || place.tab === "online" || place.tab === "audio") {
-      setTab(place.tab);
-      return;
-    }
-    setTab("main");
-    if (place.view === "tools") {
-      setView("tools");
-      setToolsAnchor(place.anchor);
-      return;
-    }
-    setView("files");
-    const listed = (path: string) => files.some((f) => f.path === path);
-    if (place.group !== null && findGroup(files, place.group) !== null) {
-      showGroup(place.group);
-      // A track of one of its episodes: that episode open, in the episodes, not the bulk editor.
-      if (place.path !== null && place.track !== null && listed(place.path)) {
-        setReveal({ path: place.path, track: place.track });
-        setBulkEdit(false);
-        setGroupMount((n) => n + 1);
-      }
-    } else if (place.path !== null && listed(place.path)) {
-      changeSelection(place.path, { ids: new Set(), anchor: place.path });
-      if (place.track !== null) setReveal({ path: place.path, track: place.track });
-    }
-    const dialog = place.dialog;
-    if (dialog?.kind === "language" && dialog.paths.some(listed)) setLanguageFor(dialog.paths.filter(listed));
-    if (dialog?.kind === "sync" && listed(dialog.path)) setSyncFor({ path: dialog.path, trackId: dialog.trackId });
-  }
-
-  /** Follows a link to `target`; back leads to `from` (by default where the user is now). */
-  function jump(target: Place, from: Place = currentPlace()) {
-    setHistory((h) => jumped(h, from));
-    goTo(target);
-  }
-
-  function goBack() {
-    const step = wentBack(history, currentPlace());
-    if (step === null) return;
-    setHistory(step.history);
-    goTo(step.to);
-  }
-
-  function goForward() {
-    const step = wentForward(history, currentPlace());
-    if (step === null) return;
-    setHistory(step.history);
-    goTo(step.to);
-  }
-
-  useMouseHistory(goBack, goForward);
   useNoBrowserMenu();
-  const backTo = lastPlace(history.back);
-  const back =
-    backTo === undefined
-      ? null
-      : {
-          name: placeName(
-            backTo,
-            (path) => {
-              const file = files.find((f) => f.path === path);
-              return file ? file.title.title || file.name : null;
-            },
-            (id) => {
-              const group = findGroup(files, id);
-              return group === null ? null : groupTitle(group);
-            },
-          ),
-          onBack: goBack,
-        };
-
-  // Notices instead of banners, so nothing above the list moves (D38). Each goes by itself once
-  // its reason is gone; closed by hand, it comes back only with a new occurrence.
-  // Channel counts and subtitle codecs an analysis found for the first time without a name (D46):
-  // "Add names" opens the table they belong in; the boxes there list every one seen.
-  const newUnnamedNotice = newUnnamedText(library.newUnnamed);
-  const unnamedChannelsFirst = library.newUnnamed.some((v) => v.kind === "channels");
-  useNotice(
-    newUnnamedNotice === null
-      ? null
-      : {
-          key: `unnamed-${library.newUnnamed.map((v) => `${v.kind}:${v.value}`).join(",")}`,
-          text: newUnnamedNotice,
-          tone: "info",
-          action: {
-            label: "Add names",
-            run: () => {
-              jump({
-                tab: "settings",
-                page: unnamedChannelsFirst ? "track-names" : "duplicates",
-                anchor: unnamedChannelsFirst ? "channel-names" : "subtitle-formats",
-              });
-              library.dismissNewUnnamed();
-            },
-          },
-        },
-  );
-  useNotice(
-    tmdb.status?.state === "none" && files.length > 0
-      ? {
-          key: "tmdb-key",
-          text: "Muxo can look up the original language of films and series on TMDB. It needs your own free API key.",
-          tone: "info",
-          action: { label: "Add a key", run: () => fileActions.openTmdbSettings() },
-        }
-      : null,
-  );
-  // Failures also as a toast, besides their card in the center (D193 addendum); successes not.
-  const { retryJob: sendRetry } = jobs;
-  const retryJob = useCallback((id: number) => void sendRetry(id), [sendRetry]);
-  useJobFailed(jobs.loaded ? jobs.jobs : null, files, retryJob);
-  // The taskbar asks for attention when the jobs end in the background (W10, D210).
-  useFinishAttention(jobs.loaded ? jobs.jobs : null);
-  useNotice(analysisStoppedNotice(work.view, retryJob));
-  useNotice(tmdbStoppedNotice(work.view, retryJob));
-  // The card "Show tools" opens the Tools view at (D80).
-  const firstMissing = tools.status?.packages.find((pkg) => !pkg.ready && !pkg.optional)?.package ?? null;
-  const missingTools = tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ");
+  useAppNotices({ library, tmdb, jobs, work, tools, nav });
   // mpv is a package since D115; while the tools are still being checked, nothing is blocked.
   const mpvMissing =
     tools.status !== null && !tools.status.packages.some((pkg) => pkg.package === "mpv" && pkg.ready);
-  useNotice(
-    missingTools !== ""
-      ? {
-          key: `tools-${missingTools}`,
-          text: `Missing tools: ${missingTools}. Files cannot be analysed or changed completely without them.`,
-          tone: "warning",
-          action: {
-            label: "Show tools",
-            run: () => jump({ tab: "main", view: "tools", anchor: firstMissing ? toolCard(firstMissing) : null }),
-          },
-        }
-      : null,
-  );
-
-  // The activity center (D193): derived from what the window already has, nothing stored.
-  const centerState = {
-    jobs: jobs.jobs,
-    view: work.view,
-    files,
-    tools: tools.status,
-    toolUpdates: tools.updates,
-    appUpdate,
-    quota: center.quota,
-  };
-  const centerRunning = runningEntries(jobs.jobs);
-  const centerNeeds = needsYouEntries(centerState, center.dismissed);
-  // "Play" only for syncs started in this window: their audio track is known (D100).
-  const centerFinished = finishedTodayEntries(jobs.jobs, files, center.now).map((entry) => ({
-    ...entry,
-    actions: entry.actions.filter((a) => a.kind !== "playSync" || synced.targets.has(a.job)),
-  }));
-  const centerStrip = systemStrip(
-    centerState,
-    {
-      tmdb: tmdb.status?.state ?? null,
-      subdl: center.subdlKey,
-      opensubtitles: center.opensubtitlesKey,
-      subsource: center.subsourceKey,
-      jimaku: center.jimakuKey,
-    },
-    (servers.servers ?? []).map((s) => ({ id: s.id, name: s.name, state: servers.stateOf(s.id) })),
-  );
-  const centerAction = (_entry: CenterEntry, action: CenterAction) => {
-    // A way to another place closes the center, so the place is seen.
-    const go = (place: Place) => {
-      center.setOpen(false);
-      jump(place);
-    };
-    switch (action.kind) {
-      case "cancel":
-        return void jobs.cancelJob(action.job);
-      case "retry":
-        return void jobs.retryJob(action.job);
-      case "confirmMatch":
-        return void tmdb.confirm(action.paths).catch((e: unknown) => showToast(messageOf(e), "warning"));
-      case "showFile":
-        return go({
-          tab: "main",
-          view: "files",
-          path: action.path,
-          track: action.trackId === null ? null : { trackId: action.trackId, openRow: false },
-          dialog: null,
-          group: null,
-        });
-      case "showTools":
-        return go({ tab: "main", view: "tools", anchor: null });
-      case "showSubtitles":
-        return go({ tab: "subtitles" });
-      case "openOutput":
-        return void remux.openOutputDir();
-      case "revealSaved":
-        return void commands.revealSavedSubtitle(action.job).then((result) => {
-          if (result.status === "error") showToast(result.error.message, "warning");
-        });
-      case "playSync": {
-        const target = synced.targets.get(action.job);
-        if (target !== undefined) void library.playWithSubtitle(target.path, target.trackId, target.audioTrackId);
-        return;
-      }
-      case "releasePage":
-        return void openReleasePage();
-      case "copy":
-        // The copy button copies by itself.
-        return;
-    }
-  };
 
   return (
     <div className="relative flex h-screen flex-col">
@@ -669,102 +218,18 @@ export default function App() {
         </div>
       )}
 
-      {/* relative: the zoom indicator floats centred over the header (D78). */}
-      <header className="relative flex min-h-12 items-center gap-3 border-b bg-card px-4">
-        <ZoomIndicator {...zoomIndicator} />
-        <h1 className="text-base font-bold leading-tight">Muxo</h1>
-        {/* From the bindings, so it is there at the first paint and nothing shifts. */}
-        <span className="text-xs text-muted-foreground tabular-nums">{APP_VERSION}</span>
-        <AppTabs current={tab} settingsChanged={rules.changed} onChange={showTab} />
-        <div className="ml-auto flex items-center gap-2 py-2">
-          {/* On every tab (G20, D207): elsewhere it opens Main's Tools view, like the notice. */}
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={tab === "main" && view === "tools"}
-            onClick={() =>
-              tab === "main"
-                ? setView(view === "tools" ? "files" : "tools")
-                : jump({ tab: "main", view: "tools", anchor: null })
-            }
-            // The label stays "Tools", so nothing shifts once the check is done; what is missing
-            // shows in the icon, here and in the "Missing tools" banner.
-            title={tools.missing.length > 0 ? "Tools missing" : undefined}
-            className={cn(tab === "main" && view === "tools" && "bg-accent")}
-          >
-            <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
-            Tools
-            {tools.missing.length > 0 && <span className="sr-only">(missing)</span>}
-          </Button>
-          <ServerMenu
-            servers={servers}
-            writing={work.view.writing}
-            onOpenSettings={() => jump({ tab: "settings", page: "servers", anchor: SERVER_LIST })}
-          />
-          <OnTopToggle />
-          <ThemeToggle appearance={appearance} />
-        </div>
-      </header>
+      <AppHeader
+        nav={nav}
+        main={main}
+        tools={tools}
+        servers={servers}
+        appearance={appearance}
+        zoomIndicator={zoomIndicator}
+        settingsChanged={rules.changed}
+        writing={work.view.writing}
+      />
 
-      {/* Each can be closed (G28, D208); `key`: a message that comes again shows again. */}
-      {library.warning && <AppBanner key={library.warning} tone="warning" text={library.warning} />}
-
-      {library.rulesNotice && (
-        <AppBanner
-          key={library.rulesNotice}
-          tone="warning"
-          text={library.rulesNotice}
-          action={
-            tab !== "settings" && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="-my-1 shrink-0"
-                onClick={() =>
-                  jump({
-                    tab: "settings",
-                    page: RULE_PAGES.some((p) => p.id === settingsPage) ? settingsPage : RULE_PAGES[0].id,
-                    anchor: PAGE_HEAD,
-                  })
-                }
-              >
-                Show rules
-              </Button>
-            )
-          }
-        />
-      )}
-
-      {drop.error && <AppBanner key={drop.error} tone="destructive" text={drop.error} />}
-
-      {/* Without a database a backup can still be restored (D231). */}
-      {jobs.error && (
-        <AppBanner
-          key={jobs.error}
-          tone="destructive"
-          title="Jobs are unavailable"
-          text={jobs.error}
-          action={
-            !(tab === "settings" && settingsPage === "backup") && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="-my-1 shrink-0"
-                onClick={() => jump({ tab: "settings", page: "backup", anchor: PAGE_HEAD })}
-              >
-                Restore a backup
-              </Button>
-            )
-          }
-        />
-      )}
-
-      {/* What concerns the file list shows with it, in Main only; the output folder's error also on
-          Audio sync, which can choose that folder too. */}
-      {(tab === "main" || tab === "audio") && remux.error && (
-        <AppBanner key={remux.error} tone="destructive" text={remux.error} />
-      )}
-      {tab === "main" && error && <AppBanner key={error} tone="destructive" text={error} />}
+      <AppBanners nav={nav} library={library} jobs={jobs} remuxError={remux.error} dropError={drop.error} />
 
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
         {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in
@@ -791,7 +256,7 @@ export default function App() {
             onAddTmdbKey={tmdb.status?.state === "none" ? () => fileActions.openTmdbSettings() : null}
             current={selectedPath}
             selection={selection}
-            onChange={changeSelection}
+            onChange={main.changeSelection}
             onRemove={(paths) => void library.removeFiles(paths)}
             confirmRemoval={confirmRemoval}
             analysing={analysing}
@@ -806,109 +271,19 @@ export default function App() {
             onDrop={applyDrop}
             menu={fileMenuActions}
             selectedGroup={shownGroup === null ? null : shownGroup.id}
-            onSelectGroup={showGroup}
+            onSelectGroup={main.showGroup}
           />
-          {syncFile !== null && syncFor !== null && syncTrack?.external && (
-            <SyncDialog
-              file={syncFile}
-              trackId={syncFor.trackId}
-              subtitleName={syncTrack.external.fileName}
-              onCancel={() => setSyncFor(null)}
-              // Back from the tools or the options opens the dialog again (D80).
-              onShowTool={(tool) => {
-                const from = fromFile(syncFor.path, { trackId: syncFor.trackId, openRow: true }, { kind: "sync", ...syncFor });
-                setSyncFor(null);
-                jump({ tab: "main", view: "tools", anchor: toolCard(tool) }, from);
-              }}
-              onOpenOptions={() => {
-                const from = fromFile(syncFor.path, { trackId: syncFor.trackId, openRow: true }, { kind: "sync", ...syncFor });
-                setSyncFor(null);
-                jump({ tab: "settings", page: "subtitle-files", anchor: SYNC_SETTINGS }, from);
-              }}
-              onStart={(audioTrackId, engine) => {
-                const target = syncFor;
-                setSyncFor(null);
-                void library.syncSubtitle(target.path, target.trackId, audioTrackId, engine).then((id) => {
-                  if (id !== null) synced.remember(id, target.path, target.trackId, audioTrackId);
-                });
-              }}
-            />
-          )}
-          {commandFor !== null && (
-            <RemuxCommandDialog
-              path={commandFor}
-              name={files.find((f) => f.path === commandFor)?.name ?? commandFor}
-              onClose={() => setCommandFor(null)}
-            />
-          )}
-          {applySource !== null && (
-            <ApplyEditsDialog
-              source={applySource}
-              files={files}
-              isLocked={(f) => isLocked(f)}
-              onCancel={() => setApplyFrom(null)}
-              onApply={(targets) => {
-                setApplyFrom(null);
-                const changes = applySource.status.status === "ready" ? applySource.status.proposal.editCount : 0;
-                void library.applyEdits(applySource.path, targets, changes);
-              }}
-            />
-          )}
-          {seasonAdd !== null && (
-            <SeasonSubtitlesDialog
-              season={seasonAdd.season}
-              subtitles={seasonAdd.subtitles}
-              onCancel={() => setSeasonAdd(null)}
-              onAdd={(groups) => {
-                setSeasonAdd(null);
-                void library.addSubtitlesToEpisodes(groups);
-              }}
-            />
-          )}
-          {removeFiles.length > 0 && (
-            <RemoveFilesDialog
-              files={removeFiles}
-              onCancel={() => setRemoveFilesFor(null)}
-              onConfirm={() => {
-                void library.removeFiles(removeFiles.map((f) => f.path));
-                setRemoveFilesFor(null);
-              }}
-            />
-          )}
-          {quickEditFiles.length > 0 && (
-            <QuickEditDialog
-              files={quickEditFiles}
-              onCancel={() => setQuickEditFor(null)}
-              onConfirm={() => {
-                void remux.quickEdit(quickEditFiles.map((f) => f.path));
-                setQuickEditFor(null);
-              }}
-            />
-          )}
-          {languageFiles.length > 0 && (
-            <OriginalLanguageDialog
-              open
-              onOpenChange={(open) => !open && setLanguageFor(null)}
-              target={
-                languageFiles.length === 1 && languageFiles[0]
-                  ? {
-                      kind: "file",
-                      file: languageFiles[0],
-                      tmdb,
-                      quickLanguages,
-                      onSetFile: fileActions.setOriginal,
-                      onSetSeries: fileActions.setSeriesOriginal,
-                      onOpenTmdbSettings: () => fileActions.openTmdbSettings(languageFor ?? []),
-                    }
-                  : {
-                      kind: "files",
-                      files: languageFiles,
-                      quickLanguages,
-                      onSet: (language) => library.setOriginalLanguage(languageFor ?? [], language),
-                    }
-              }
-            />
-          )}
+          <MainDialogs
+            dialogs={dialogs}
+            library={library}
+            remux={remux}
+            tmdb={tmdb}
+            work={work}
+            nav={nav}
+            synced={synced}
+            quickLanguages={quickLanguages}
+            fileActions={fileActions}
+          />
         </FileListAside>
         {/* Hidden, not unmounted, outside its tab: the search and its results stay (D71). */}
         <OnlineSubtitlesTab
@@ -1002,10 +377,10 @@ export default function App() {
               tools={tools}
               appearance={appearance}
               servers={servers}
-              page={settingsPage}
-              onPage={setSettingsPage}
-              anchor={settingsAnchor}
-              onAnchorShown={() => setSettingsAnchor(null)}
+              page={nav.settingsPage}
+              onPage={nav.setSettingsPage}
+              anchor={nav.settingsAnchor}
+              onAnchorShown={nav.clearSettingsAnchor}
               back={back}
               onShowTool={(tool) => jump({ tab: "main", view: "tools", anchor: toolCard(tool) })}
               onOpenTools={() => jump({ tab: "main", view: "tools", anchor: null })}
@@ -1017,8 +392,8 @@ export default function App() {
               error={tools.error}
               onCheck={() => void tools.check()}
               onOpenSettings={() => jump({ tab: "settings", page: "tools", anchor: PAGE_HEAD })}
-              anchor={toolsAnchor}
-              onAnchorShown={() => setToolsAnchor(null)}
+              anchor={nav.toolsAnchor}
+              onAnchorShown={nav.clearToolsAnchor}
               back={back}
               toolJobs={work.view.toolJobs}
               actionError={jobs.toolError}
@@ -1041,12 +416,12 @@ export default function App() {
               onQuickEdit={() => void remux.quickEdit([...selection.ids])}
               onRemove={() => askRemoveFiles([...selection.ids])}
               confirmRemoval={confirmRemoval}
-              onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
+              onClear={() => main.setSelection({ ids: new Set(), anchor: selection.anchor })}
             />
           ) : shownGroup !== null ? (
             <GroupView
               // Each series or season starts with its own open episodes.
-              key={`${shownGroup.id}:${groupMount}`}
+              key={`${shownGroup.id}:${main.groupMount}`}
               group={shownGroup}
               work={work}
               details={{
@@ -1062,18 +437,18 @@ export default function App() {
                 playBlocked: mpvMissing ? "mpv was not found" : null,
                 subtitleJobs,
               }}
-              onOpenGroup={showGroup}
+              onOpenGroup={main.showGroup}
               onAddSubtitles={fileMenuActions.addSubtitlesToSeason}
               onSearchOnline={fileMenuActions.searchSeasonOnline}
               fileMenu={{ actions: fileMenuActions, asks: confirmRemoval }}
               onQuickEdit={(paths) => void remux.quickEdit(paths)}
-              bulk={bulkEdit}
-              onBulkChange={setBulkEdit}
+              bulk={main.bulkEdit}
+              onBulkChange={main.setBulkEdit}
               onEditTracks={(edits, text) => void library.editTracks(edits, text)}
               onAddWithoutHi={(plan) => void library.addWithoutHi(plan)}
               onHiRules={() => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES })}
-              reveal={reveal !== null && groupFilesOf(shownGroup).some((f) => f.path === reveal.path) ? reveal : null}
-              onRevealed={clearReveal}
+              reveal={groupFilesOf(shownGroup).some((f) => f.path === main.reveal?.path) ? main.reveal : null}
+              onRevealed={main.clearReveal}
               added={{
                 keys: subtitleRowKeys,
                 // Ticked in the table, not in the editor: they are several (UI audit P8).
@@ -1101,8 +476,8 @@ export default function App() {
               history={library.history}
               playBlocked={mpvMissing ? "mpv was not found" : null}
               subtitleJobs={subtitleJobs}
-              reveal={reveal !== null && reveal.path === selected?.path ? reveal.track : null}
-              onRevealed={clearReveal}
+              reveal={main.reveal !== null && main.reveal.path === selected?.path ? main.reveal.track : null}
+              onRevealed={main.clearReveal}
             />
           )}
         </main>
@@ -1137,16 +512,18 @@ export default function App() {
           onRetry={(id) => void jobs.retryJob(id)}
           onReveal={(path) => void remux.revealRemuxed(path)}
           activity={
-            <ActivityCenter
-              counts={centerCounts(centerRunning, centerNeeds, centerFinished)}
-              running={centerRunning}
-              needs={centerNeeds}
-              finished={centerFinished}
-              strip={centerStrip}
-              open={center.open}
-              onOpenChange={center.setOpen}
-              onAction={centerAction}
-              onDismiss={center.dismiss}
+            <AppActivityCenter
+              center={center}
+              library={library}
+              remux={remux}
+              jobs={jobs}
+              work={work}
+              tools={tools}
+              tmdb={tmdb}
+              servers={servers}
+              appUpdate={appUpdate}
+              synced={synced}
+              nav={nav}
             />
           }
         />
@@ -1164,50 +541,10 @@ export default function App() {
           }}
         />
       )}
-      {restoreNotice !== null && (
-        <RestoreNoticeDialog
-          notice={restoreNotice}
-          onOpen={(page, anchor) => {
-            // Only hidden: the next start lists again what is still missing.
-            setRestoreNotice(null);
-            jump({ tab: "settings", page, anchor });
-          }}
-          onImport={async (password) => {
-            try {
-              const next = await unwrap(() => commands.importBackupKeys(password), "The keys could not be imported");
-              if (next.gaps.length === 0 && !next.keysWaiting && !next.listRestored) {
-                setRestoreNotice(null);
-                showToast("Keys and logins imported; nothing is left to set up.");
-              } else {
-                setRestoreNotice(next);
-              }
-              return null;
-            } catch (e: unknown) {
-              return messageOf(e);
-            } finally {
-              // Also after an error: some may have been taken.
-              rereadKeys();
-            }
-          }}
-          onClose={() => {
-            setRestoreNotice(null);
-            void unwrap(() => commands.dismissRestoreNotice(), "The notice could not be closed").catch((e: unknown) =>
-              showToast(messageOf(e), "warning"),
-            );
-          }}
-        />
-      )}
+      <RestoreNoticeAtStart onOpen={(page, anchor) => jump({ tab: "settings", page, anchor })} />
       <PowerCountdown power={power} servers={servers.servers} />
       <Toaster />
       <AppDragPreview />
     </div>
   );
-}
-
-/** Tool state at a glance; the title and a screen-reader text say it in words. */
-function ToolsIcon({ checking, missing, warning }: { checking: boolean; missing: boolean; warning: boolean }) {
-  if (checking) return <LoaderCircle className="animate-spin" aria-hidden />;
-  if (missing) return <CircleAlert className="text-destructive" aria-hidden />;
-  if (warning) return <TriangleAlert className="text-warning" aria-hidden />;
-  return <Wrench aria-hidden />;
 }
