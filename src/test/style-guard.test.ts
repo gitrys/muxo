@@ -81,7 +81,7 @@ const ROUNDED_FULL: Record<string, number> = {
   "src/components/settings/settings-form.tsx": 1,
   "src/lib/selection-styles.ts": 1,
   "src/components/settings/settings-view.tsx": 1,
-  "src/components/subtitles/subtitles-view.tsx": 1,
+  "src/components/subtitles/subtitle-row.tsx": 1,
   "src/components/track-table.tsx": 8,
 };
 
