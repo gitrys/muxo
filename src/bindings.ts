@@ -795,8 +795,16 @@ export const commands = {
 	 *  background: finding the adapter toward the server resolves its name (D50 addendum).
 	 */
 	wakeServer: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("wake_server", { id }, options)),
-	/**  Sets up suspend by SSH with the user's password, used once and never kept (D51). */
-	setUpServerSsh: (id: number, password: string, options?: InvokeOptions) => typedError<SshSetUp, AppError>(__TAURI_INVOKE("set_up_server_ssh", { id, password }, options)),
+	/**
+	 *  The host key of server `id` when Muxo meets it for the first time, for the user to compare
+	 *  before anything is sent (D250); `None` once it is remembered.
+	 */
+	serverSshHostKey: (id: number, options?: InvokeOptions) => typedError<HostKey | null, AppError>(__TAURI_INVOKE("server_ssh_host_key", { id }, options)),
+	/**
+	 *  Sets up suspend by SSH with the user's password, used once and never kept (D51). `confirmed` is
+	 *  the fingerprint the user confirmed (D250).
+	 */
+	setUpServerSsh: (id: number, password: string, confirmed: string | null, options?: InvokeOptions) => typedError<SshSetUp, AppError>(__TAURI_INVOKE("set_up_server_ssh", { id, password, confirmed }, options)),
 	/**  Logs in with Muxo's key without running anything; returns the host key fingerprint. */
 	testServerSsh: (id: number, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("test_server_ssh", { id }, options)),
 	/**  Suspends server `id` by SSH, then checks it often so "offline" shows soon. */
@@ -808,8 +816,11 @@ export const commands = {
 	 *  in the keyring when there is none yet (D51).
 	 */
 	serverSshKeyLine: (id: number, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("server_ssh_key_line", { id }, options)),
-	/**  Finishes a setup by hand once the line is on the server: logs in with the key. */
-	confirmServerSsh: (id: number, options?: InvokeOptions) => typedError<SshSetUp, AppError>(__TAURI_INVOKE("confirm_server_ssh", { id }, options)),
+	/**
+	 *  Finishes a setup by hand once the line is on the server: logs in with the key. `confirmed` as
+	 *  in [`set_up_server_ssh`].
+	 */
+	confirmServerSsh: (id: number, confirmed: string | null, options?: InvokeOptions) => typedError<SshSetUp, AppError>(__TAURI_INVOKE("confirm_server_ssh", { id, confirmed }, options)),
 };
 
 /** Events */
@@ -2387,6 +2398,14 @@ export type HistoryStepped = {
 	paths: string[],
 	/**  Files it left out, with the reason (no longer listed, other tracks now). */
 	skipped: SkippedPath[],
+};
+
+/**  The host key of a server Muxo meets for the first time, for the user to compare. */
+export type HostKey = {
+	/**  "SHA256:…", as `ssh-keygen -l` writes it. */
+	fingerprint: string,
+	/**  As in the key file, e.g. "ssh-ed25519". */
+	algorithm: string,
 };
 
 export type Job = Job_Serialize | Job_Deserialize;

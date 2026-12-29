@@ -1,7 +1,8 @@
 //! Suspending a server by SSH (Inventar 10.2, 10.4, D51). Muxo makes its own ed25519 key per server
 //! and, with the user's password once, appends it to `~/.ssh/authorized_keys` restricted to the
 //! one suspend command (`restrict,command="…"`). The password is never kept; the private key lives
-//! in the system keyring. The server's host key is trusted on first use and checked after that.
+//! in the system keyring. The user confirms the server's host key at the first contact, before Muxo
+//! logs in; after that only the same key is accepted.
 //!
 //! russh is async; each action runs on a small tokio runtime of its own, so callers stay plain
 //! blocking code (the app runs them on a background thread).
@@ -162,9 +163,42 @@ pub fn key_line(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<Stri
     public_line(&server, &key)
 }
 
+/// The host key of a server Muxo meets for the first time, for the user to compare.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKey {
+    /// "SHA256:…", as `ssh-keygen -l` writes it.
+    pub fingerprint: String,
+    /// As in the key file, e.g. "ssh-ed25519".
+    pub algorithm: String,
+}
+
+/// Asks server `id` for its host key without logging in; `None` when Muxo remembers one from the
+/// setup, which then is the only one it accepts.
+pub fn unknown_host_key(servers: &SharedServers, id: u32) -> Result<Option<HostKey>, AppError> {
+    let server = ssh_server(servers, id)?;
+    if server.host_key.is_some() {
+        return Ok(None);
+    }
+    let seen = run(async {
+        let (session, seen) = connect_with(&server, Expected::Any).await?;
+        let _ = session.disconnect(Disconnect::ByApplication, "", "").await;
+        Ok(seen)
+    })?;
+    Ok(Some(HostKey {
+        fingerprint: seen.fingerprint(HashAlg::Sha256).to_string(),
+        algorithm: seen.algorithm().as_str().to_owned(),
+    }))
+}
+
 /// Finishes a setup by hand: logs in with the key whose line the user added, remembers the host
-/// key the server shows (first use) and marks the server ready. Returns its fingerprint.
-pub fn confirm(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<String, AppError> {
+/// key and marks the server ready. `confirmed` as in [`set_up`]. Returns its fingerprint.
+pub fn confirm(
+    servers: &SharedServers,
+    keys: &SshKeys,
+    id: u32,
+    confirmed: Option<&str>,
+) -> Result<String, AppError> {
     let server = ssh_server(servers, id)?;
     if keys.get(id)?.is_none() {
         return Err(AppError::InvalidState(format!(
@@ -172,9 +206,10 @@ pub fn confirm(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<Strin
             server.name
         )));
     }
+    let expected = expected(&server, confirmed)?;
     let (key, _) = key_of(keys, &server)?;
     let host_key = run(async {
-        let (mut session, seen) = connect(&server).await?;
+        let (mut session, seen) = connect_with(&server, expected).await?;
         login_with_key(&mut session, &server, Arc::new(key)).await?;
         let _ = session.disconnect(Disconnect::ByApplication, "", "").await;
         Ok(seen)
@@ -184,26 +219,23 @@ pub fn confirm(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<Strin
 
 /// Sets up suspend for server `id` with the user's `password`, used once and not kept: takes the
 /// server's key (made and kept in the keyring first when there is none), appends it to
-/// authorized_keys and logs in with it to check. Returns the host key fingerprint ("SHA256:…").
+/// authorized_keys and logs in with it to check. `confirmed` is the fingerprint the user confirmed
+/// (from [`unknown_host_key`]); the password goes to no other machine. Returns the fingerprint.
 pub fn set_up(
     servers: &SharedServers,
     keys: &SshKeys,
     id: u32,
     password: &str,
+    confirmed: Option<&str>,
 ) -> Result<String, AppError> {
     let server = ssh_server(servers, id)?;
+    let expected = expected(&server, confirmed)?;
     // Into the keyring first: without one, nothing is changed on the server.
     let (key, made) = key_of(keys, &server)?;
     let line = public_line(&server, &key)?;
     let key = Arc::new(key);
     let result = run(async {
-        // Once set up, the password goes only to the machine set up before: a changed host key
-        // is refused here as in suspend, until the setup is reset (D51 addendum).
-        let (mut session, seen) = if server.host_key.is_some() {
-            connect_trusted(&server).await?
-        } else {
-            connect(&server).await?
-        };
+        let (mut session, seen) = connect_with(&server, expected).await?;
         login_with_password(&mut session, &server, password).await?;
         let (status, errors) = exec(&session, &install_command(&line)).await?;
         let _ = session.disconnect(Disconnect::ByApplication, "", "").await;
@@ -215,7 +247,7 @@ pub fn set_up(
             )));
         }
         // Log in with the new key, so "ready" means it works.
-        let (mut session, _) = connect_known(&server, seen.clone()).await?;
+        let (mut session, _) = connect_with(&server, Expected::Key(seen.clone())).await?;
         login_with_key(&mut session, &server, Arc::clone(&key)).await?;
         let _ = session.disconnect(Disconnect::ByApplication, "", "").await;
         Ok(seen)
@@ -385,9 +417,60 @@ fn run<T>(work: impl Future<Output = Result<T, AppError>>) -> Result<T, AppError
     runtime.block_on(work)
 }
 
-/// Checks the server's host key: any on first use (it is remembered), then only the same.
+/// Which host key a connection accepts.
+#[derive(Clone)]
+enum Expected {
+    /// Any: only to read it, never to log in.
+    Any,
+    /// The one with the fingerprint the user confirmed at the first contact.
+    Confirmed(String),
+    /// The one remembered at setup.
+    Key(PublicKey),
+}
+
+impl Expected {
+    fn accepts(&self, shown: &PublicKey) -> bool {
+        match self {
+            Expected::Any => true,
+            Expected::Confirmed(fingerprint) => {
+                shown.fingerprint(HashAlg::Sha256).to_string() == *fingerprint
+            }
+            Expected::Key(known) => known.key_data() == shown.key_data(),
+        }
+    }
+}
+
+/// What a login may accept: the host key remembered at setup, else the one the user confirmed. A
+/// changed host key is refused until the setup is reset, also with a new confirmation.
+fn expected(server: &Server, confirmed: Option<&str>) -> Result<Expected, AppError> {
+    if server.host_key.is_some() {
+        return remembered(server);
+    }
+    confirmed
+        .map(|fingerprint| Expected::Confirmed(fingerprint.to_owned()))
+        .ok_or_else(|| {
+            AppError::InvalidState(format!(
+                "The host key of {} is not confirmed yet. Compare its fingerprint first.",
+                server.name
+            ))
+        })
+}
+
+fn remembered(server: &Server) -> Result<Expected, AppError> {
+    let text = server.host_key.as_deref().unwrap_or_default();
+    PublicKey::from_openssh(text)
+        .map(Expected::Key)
+        .map_err(|e| {
+            AppError::InvalidState(format!(
+                "The remembered host key of {} cannot be read ({e}). Reset and set it up again.",
+                server.name
+            ))
+        })
+}
+
+/// Checks the server's host key and notes the one it showed.
 struct HostCheck {
-    known: Option<PublicKey>,
+    expected: Expected,
     seen: Arc<Mutex<Option<PublicKey>>>,
 }
 
@@ -402,45 +485,23 @@ impl client::Handler for HostCheck {
             return Ok(false);
         };
         *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(key.clone());
-        Ok(self
-            .known
-            .as_ref()
-            .is_none_or(|known| known.key_data() == key.key_data()))
+        Ok(self.expected.accepts(key))
     }
-}
-
-/// Connects trusting any host key (first use); returns the key the server showed.
-async fn connect(server: &Server) -> Result<(Handle<HostCheck>, PublicKey), AppError> {
-    connect_with(server, None).await
-}
-
-/// Connects accepting only `known`.
-async fn connect_known(
-    server: &Server,
-    known: PublicKey,
-) -> Result<(Handle<HostCheck>, PublicKey), AppError> {
-    connect_with(server, Some(known)).await
 }
 
 /// Connects accepting only the host key remembered at setup.
 async fn connect_trusted(server: &Server) -> Result<(Handle<HostCheck>, PublicKey), AppError> {
-    let text = server.host_key.as_deref().unwrap_or_default();
-    let known = PublicKey::from_openssh(text).map_err(|e| {
-        AppError::InvalidState(format!(
-            "The remembered host key of {} cannot be read ({e}). Reset and set it up again.",
-            server.name
-        ))
-    })?;
-    connect_known(server, known).await
+    connect_with(server, remembered(server)?).await
 }
 
+/// Connects without logging in; returns the host key the server showed too.
 async fn connect_with(
     server: &Server,
-    known: Option<PublicKey>,
+    expected: Expected,
 ) -> Result<(Handle<HostCheck>, PublicKey), AppError> {
     let seen = Arc::new(Mutex::new(None));
     let handler = HostCheck {
-        known: known.clone(),
+        expected: expected.clone(),
         seen: Arc::clone(&seen),
     };
     let config = Arc::new(client::Config::default());
@@ -464,8 +525,8 @@ async fn connect_with(
             })?;
             Ok((session, shown))
         }
-        Err(e) => match (known, shown) {
-            (Some(known), Some(shown)) if known.key_data() != shown.key_data() => {
+        Err(e) => match (expected, shown) {
+            (Expected::Key(known), Some(shown)) if known.key_data() != shown.key_data() => {
                 Err(AppError::InvalidState(format!(
                     "The host key of {} has changed (now {}, set up with {}). If the server was \
                      reinstalled, reset its SSH setup and set it up again; otherwise another \
@@ -473,6 +534,14 @@ async fn connect_with(
                     server.name,
                     shown.fingerprint(HashAlg::Sha256),
                     known.fingerprint(HashAlg::Sha256)
+                )))
+            }
+            (expected @ Expected::Confirmed(_), Some(shown)) if !expected.accepts(&shown) => {
+                Err(AppError::InvalidState(format!(
+                    "{} now shows another host key ({}) than the one you confirmed. Nothing was \
+                     sent. Another machine may be answering in its place.",
+                    server.name,
+                    shown.fingerprint(HashAlg::Sha256)
                 )))
             }
             _ => Err(AppError::Io(format!(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { removeKeyCommand, serverSteps } from "./ssh-guide";
+import { hostKeyCommand, removeKeyCommand, serverSteps } from "./ssh-guide";
 
 describe("serverSteps", () => {
   it("fills in the user and allows only suspend by polkit", () => {
@@ -43,5 +43,12 @@ describe("removeKeyCommand", () => {
     expect(pattern.test(line.replace("server-7", "server-17"))).toBe(false);
     // Muxo's key hanging on the user's own (D228): the user's key must stay.
     expect(pattern.test(`ssh-ed25519 BBBB${line}`)).toBe(false);
+  });
+});
+
+describe("hostKeyCommand (D250)", () => {
+  it("reads the key file of the algorithm the server showed", () => {
+    expect(hostKeyCommand("ssh-ed25519")).toBe("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub");
+    expect(hostKeyCommand("ecdsa-sha2-nistp256")).toBe("ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub");
   });
 });

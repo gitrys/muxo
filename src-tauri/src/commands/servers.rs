@@ -96,7 +96,23 @@ pub(crate) fn remove_server(
     Ok(list)
 }
 
-/// Sets up suspend by SSH with the user's password, used once and never kept (D51).
+/// The host key of server `id` when Muxo meets it for the first time, for the user to compare
+/// before anything is sent (D250); `None` once it is remembered.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn server_ssh_host_key(
+    servers: State<'_, SharedServers>,
+    id: u32,
+) -> Result<Option<HostKey>, AppError> {
+    let servers = Arc::clone(&servers);
+    run_blocking("Reading the host key", move || {
+        ssh::unknown_host_key(&servers, id)
+    })
+    .await
+}
+
+/// Sets up suspend by SSH with the user's password, used once and never kept (D51). `confirmed` is
+/// the fingerprint the user confirmed (D250).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn set_up_server_ssh(
@@ -104,10 +120,11 @@ pub(crate) async fn set_up_server_ssh(
     keys: State<'_, SharedSshKeys>,
     id: u32,
     password: String,
+    confirmed: Option<String>,
 ) -> Result<SshSetUp, AppError> {
     let (servers, keys) = (Arc::clone(&servers), Arc::clone(&keys));
     run_blocking("Setting up SSH", move || {
-        let fingerprint = ssh::set_up(&servers, &keys, id, &password)?;
+        let fingerprint = ssh::set_up(&servers, &keys, id, &password, confirmed.as_deref())?;
         drop(password);
         Ok(SshSetUp {
             servers: servers::lock(&servers).list().to_vec(),
@@ -129,17 +146,19 @@ pub(crate) fn server_ssh_key_line(
     ssh::key_line(&servers, &keys, id)
 }
 
-/// Finishes a setup by hand once the line is on the server: logs in with the key.
+/// Finishes a setup by hand once the line is on the server: logs in with the key. `confirmed` as
+/// in [`set_up_server_ssh`].
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn confirm_server_ssh(
     servers: State<'_, SharedServers>,
     keys: State<'_, SharedSshKeys>,
     id: u32,
+    confirmed: Option<String>,
 ) -> Result<SshSetUp, AppError> {
     let (servers, keys) = (Arc::clone(&servers), Arc::clone(&keys));
     run_blocking("Checking the key", move || {
-        let fingerprint = ssh::confirm(&servers, &keys, id)?;
+        let fingerprint = ssh::confirm(&servers, &keys, id, confirmed.as_deref())?;
         Ok(SshSetUp {
             servers: servers::lock(&servers).list().to_vec(),
             fingerprint,

@@ -72,3 +72,9 @@ export function removeKeyCommand(id: number): string {
   // The key's name comes from the backend (`ssh::key_comment`, D86).
   return `sed -i '/^restrict,command=.* ${SSH_KEY_COMMENT_PREFIX}${id}$/d' ~/.ssh/authorized_keys`;
 }
+
+/** Shows the fingerprint of the server's host key, run on the server itself (D250). */
+export function hostKeyCommand(algorithm: string): string {
+  const kind = algorithm === "ssh-ed25519" ? "ed25519" : algorithm.startsWith("ecdsa-") ? "ecdsa" : "*";
+  return `ssh-keygen -lf /etc/ssh/ssh_host_${kind}_key.pub`;
+}

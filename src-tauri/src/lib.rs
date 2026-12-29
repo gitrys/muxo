@@ -43,7 +43,7 @@ use muxo_core::scan::{Exclusions, SkippedPath};
 use muxo_core::secrets::{KeyStatus, Keyring, KeyringStore, Secrets};
 use muxo_core::seen::SeenValue;
 use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
-use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
+use muxo_core::servers::ssh::{self, HostKey, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{
     self, Appearance, AudioSyncLook, GroupList, MpvPlacement, OnlineSubtitles, Settings,
@@ -1020,6 +1020,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::servers::remove_server,
             commands::servers::server_statuses,
             commands::servers::wake_server,
+            commands::servers::server_ssh_host_key,
             commands::servers::set_up_server_ssh,
             commands::servers::test_server_ssh,
             commands::servers::suspend_server,

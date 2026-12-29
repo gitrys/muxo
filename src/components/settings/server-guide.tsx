@@ -3,9 +3,11 @@ import { Check, ChevronRight, Info } from "lucide-react";
 import type { Server } from "@/bindings";
 import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
+import { useHostKeyQuestion } from "@/hooks/use-host-key-question";
 import type { SshReply, useServers } from "@/hooks/use-servers";
 import { guideUser, removeKeyCommand, serverSteps } from "@/lib/ssh-guide";
 import { cn } from "@/lib/utils";
+import { HostKeyDialog } from "./host-key-dialog";
 import { Command, ReplyLine } from "./server-ssh";
 
 type Servers = ReturnType<typeof useServers>;
@@ -84,8 +86,9 @@ export function ServerGuide({
           )}
           <Part n={1} title="In Muxo" done={server?.sshReady === true}>
             <span className="text-xs text-muted-foreground">
-              Edit the server, enter the SSH user and the password of {user}, then Save. Muxo adds its own key, which may
-              only suspend, and does not keep the password.
+              Edit the server, enter the SSH user and the password of {user}, then Save. The first time, Muxo shows the
+              server&apos;s fingerprint to compare before it sends the password. It adds its own key, which may only
+              suspend, and does not keep the password.
             </span>
           </Part>
           <Part n={2} title="On the server, once">
@@ -166,6 +169,7 @@ function WithoutPassword({ server, servers }: { server: Server; servers: Servers
   const [line, setLine] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [reply, setReply] = useState<SshReply | null>(null);
+  const { question, askHostKey } = useHostKeyQuestion();
   return (
     <>
       <span className="text-xs text-muted-foreground">
@@ -196,7 +200,8 @@ function WithoutPassword({ server, servers }: { server: Server; servers: Servers
             onClick={async () => {
               setChecking(true);
               setReply(null);
-              setReply(await servers.confirm(server.id));
+              const host = await askHostKey(server);
+              setReply(host.ok ? await servers.confirm(server.id, host.confirmed) : host);
               setChecking(false);
             }}
           >
@@ -205,6 +210,7 @@ function WithoutPassword({ server, servers }: { server: Server; servers: Servers
         </>
       )}
       {reply && <ReplyLine reply={reply} />}
+      {question && <HostKeyDialog {...question} />}
     </>
   );
 }

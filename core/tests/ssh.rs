@@ -299,6 +299,24 @@ fn servers_with(port: u16, via: SuspendVia) -> (SharedServers, u32) {
     (Arc::new(Mutex::new(servers)), server.id)
 }
 
+/// The fingerprint shown at the first contact, as the user confirms it.
+fn shown(servers: &SharedServers, id: u32) -> Result<Option<String>, AppError> {
+    Ok(ssh::unknown_host_key(servers, id)?.map(|key| key.fingerprint))
+}
+
+fn set_up(
+    servers: &SharedServers,
+    keys: &SshKeys,
+    id: u32,
+    password: &str,
+) -> Result<String, AppError> {
+    ssh::set_up(servers, keys, id, password, shown(servers, id)?.as_deref())
+}
+
+fn confirm(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<String, AppError> {
+    ssh::confirm(servers, keys, id, shown(servers, id)?.as_deref())
+}
+
 fn message(result: Result<impl std::fmt::Debug, AppError>) -> String {
     match result {
         Err(e) => e.to_string(),
@@ -313,7 +331,7 @@ fn set_up_adds_a_restricted_key_and_suspend_runs_with_it() {
     let vault = Vault::new(true);
     let keys = SshKeys::new(Arc::new(vault.clone()));
 
-    let fingerprint = ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    let fingerprint = set_up(&servers, &keys, id, PASSWORD).unwrap();
     assert!(fingerprint.starts_with("SHA256:"), "{fingerprint}");
     let lines = running.server.recorded.lock().unwrap().lines.clone();
     assert_eq!(lines.len(), 1);
@@ -347,7 +365,7 @@ fn after_the_jobs_a_keep_on_time_keeps_the_server_on() {
     let running = start(&[MethodKind::Password, MethodKind::PublicKey]);
     let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
-    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    set_up(&servers, &keys, id, PASSWORD).unwrap();
     let mut input = {
         let server = servers.lock().unwrap().get(id).unwrap().clone();
         ServerInput {
@@ -396,7 +414,7 @@ fn a_password_by_keyboard_interactive_works_too() {
     let running = start(&[MethodKind::KeyboardInteractive, MethodKind::PublicKey]);
     let (servers, id) = servers_with(running.port, SuspendVia::Sudo);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
-    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    set_up(&servers, &keys, id, PASSWORD).unwrap();
     let line = running.server.recorded.lock().unwrap().lines[0].clone();
     assert!(
         line.starts_with("restrict,command=\"sudo -n systemctl suspend\" "),
@@ -410,13 +428,13 @@ fn a_wrong_password_or_no_keyring_changes_nothing() {
     let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
     let vault = Vault::new(true);
     let keys = SshKeys::new(Arc::new(vault.clone()));
-    let wrong = message(ssh::set_up(&servers, &keys, id, "guess"));
+    let wrong = message(set_up(&servers, &keys, id, "guess"));
     assert!(wrong.contains("did not accept the password"), "{wrong}");
     assert!(vault.entries.lock().unwrap().is_empty());
     assert!(!servers.lock().unwrap().get(id).unwrap().ssh_ready);
 
     let none = SshKeys::new(Arc::new(Vault::new(false)));
-    let refused = message(ssh::set_up(&servers, &none, id, PASSWORD));
+    let refused = message(set_up(&servers, &none, id, PASSWORD));
     assert!(refused.contains("No system keyring"), "{refused}");
     assert!(running.server.recorded.lock().unwrap().lines.is_empty());
 }
@@ -426,7 +444,7 @@ fn a_server_without_password_login_is_told_apart() {
     let running = start(&[MethodKind::PublicKey]);
     let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
-    let refused = message(ssh::set_up(&servers, &keys, id, PASSWORD));
+    let refused = message(set_up(&servers, &keys, id, PASSWORD));
     assert!(refused.contains("does not accept passwords"), "{refused}");
 }
 
@@ -436,7 +454,7 @@ fn a_changed_host_key_is_refused() {
     let first = start_with_key(&[MethodKind::Password, MethodKind::PublicKey], host_key);
     let (servers, id) = servers_with(first.port, SuspendVia::Polkit);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
-    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    set_up(&servers, &keys, id, PASSWORD).unwrap();
 
     // Another machine on the same address and port, with the same authorized key.
     let other = start(&[MethodKind::Password, MethodKind::PublicKey]);
@@ -480,12 +498,53 @@ fn a_changed_host_key_is_refused() {
     assert!(other.server.recorded.lock().unwrap().commands.is_empty());
 }
 
+/// D250: the first contact only shows the host key; the password waits until it is confirmed.
+#[test]
+fn the_password_goes_only_to_the_host_key_the_user_confirmed() {
+    let running = start(&[MethodKind::Password, MethodKind::PublicKey]);
+    let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
+    let vault = Vault::new(true);
+    let keys = SshKeys::new(Arc::new(vault.clone()));
+    let untouched = || {
+        let recorded = running.server.recorded.lock().unwrap();
+        assert!(recorded.passwords.is_empty(), "{:?}", recorded.passwords);
+        assert!(recorded.lines.is_empty() && recorded.commands.is_empty());
+        assert!(vault.entries.lock().unwrap().is_empty());
+        assert!(servers.lock().unwrap().get(id).unwrap().host_key.is_none());
+    };
+
+    let host_key = ssh::unknown_host_key(&servers, id).unwrap().unwrap();
+    assert!(host_key.fingerprint.starts_with("SHA256:"));
+    assert_eq!(host_key.algorithm, "ssh-ed25519");
+    untouched();
+
+    let unasked = message(ssh::set_up(&servers, &keys, id, PASSWORD, None));
+    assert!(unasked.contains("not confirmed yet"), "{unasked}");
+    let other = message(ssh::set_up(
+        &servers,
+        &keys,
+        id,
+        PASSWORD,
+        Some("SHA256:other"),
+    ));
+    assert!(other.contains("another host key"), "{other}");
+    untouched();
+
+    let confirmed = Some(host_key.fingerprint.as_str());
+    assert_eq!(
+        ssh::set_up(&servers, &keys, id, PASSWORD, confirmed).unwrap(),
+        host_key.fingerprint
+    );
+    // Remembered from now on, so there is nothing to ask.
+    assert_eq!(ssh::unknown_host_key(&servers, id).unwrap(), None);
+}
+
 #[test]
 fn setting_up_again_sends_no_password_to_a_changed_host() {
     let first = start(&[MethodKind::Password, MethodKind::PublicKey]);
     let (servers, id) = servers_with(first.port, SuspendVia::Polkit);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
-    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    set_up(&servers, &keys, id, PASSWORD).unwrap();
     let host_key = servers
         .lock()
         .unwrap()
@@ -513,7 +572,7 @@ fn setting_up_again_sends_no_password_to_a_changed_host() {
     servers.lock().unwrap().update(id, &input).unwrap();
     servers.lock().unwrap().set_host_key(id, &host_key).unwrap();
 
-    let changed = message(ssh::set_up(&servers, &keys, id, PASSWORD));
+    let changed = message(set_up(&servers, &keys, id, PASSWORD));
     assert!(changed.contains("host key of NAS has changed"), "{changed}");
     let recorded = other.server.recorded.lock().unwrap();
     assert!(recorded.passwords.is_empty(), "{:?}", recorded.passwords);
@@ -525,7 +584,7 @@ fn suspend_reports_a_refusal_and_a_server_that_falls_asleep() {
     let running = start(&[MethodKind::Password, MethodKind::PublicKey]);
     let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
-    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    set_up(&servers, &keys, id, PASSWORD).unwrap();
     let permission = || servers.lock().unwrap().get(id).unwrap().suspend_permission;
     // Logging in says nothing about the permission on the server.
     assert_eq!(permission(), SuspendPermission::Unknown);
@@ -550,7 +609,7 @@ fn reset_forgets_the_key_and_suspend_asks_for_a_setup() {
     let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
     let vault = Vault::new(true);
     let keys = SshKeys::new(Arc::new(vault.clone()));
-    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    set_up(&servers, &keys, id, PASSWORD).unwrap();
     ssh::suspend(&servers, &keys, id).unwrap();
     assert_eq!(
         servers.lock().unwrap().get(id).unwrap().suspend_permission,
@@ -570,7 +629,7 @@ fn a_line_added_by_hand_is_confirmed_and_reused_by_a_later_setup() {
     let running = start(&[MethodKind::PublicKey]);
     let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
-    let asked = message(ssh::confirm(&servers, &keys, id));
+    let asked = message(confirm(&servers, &keys, id));
     assert!(asked.contains("Show the line"), "{asked}");
 
     let line = ssh::key_line(&servers, &keys, id).unwrap();
@@ -591,7 +650,7 @@ fn a_line_added_by_hand_is_confirmed_and_reused_by_a_later_setup() {
         .unwrap()
         .lines
         .push(line.clone());
-    let fingerprint = ssh::confirm(&servers, &keys, id).unwrap();
+    let fingerprint = confirm(&servers, &keys, id).unwrap();
     assert!(fingerprint.starts_with("SHA256:"));
     assert!(servers.lock().unwrap().get(id).unwrap().ssh_ready);
     assert_eq!(
@@ -603,6 +662,6 @@ fn a_line_added_by_hand_is_confirmed_and_reused_by_a_later_setup() {
     let other = start(&[MethodKind::Password, MethodKind::PublicKey]);
     let (servers, id) = servers_with(other.port, SuspendVia::Polkit);
     let shown = ssh::key_line(&servers, &keys, id).unwrap();
-    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    set_up(&servers, &keys, id, PASSWORD).unwrap();
     assert_eq!(other.server.recorded.lock().unwrap().lines, vec![shown]);
 }

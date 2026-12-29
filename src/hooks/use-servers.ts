@@ -71,9 +71,12 @@ export function useServers() {
     },
     update: (id: number, server: ServerInput) => list.save(() => commands.updateServer(id, server)),
     remove: (id: number) => list.save(() => commands.removeServer(id)),
-    /** Sets up suspend by SSH with the password, used once and never kept (D51). */
-    setUp: (id: number, password: string): Promise<SshReply> =>
-      unwrap(() => commands.setUpServerSsh(id, password), "SSH could not be set up").then((done) => {
+    /**
+     * Sets up suspend by SSH with the password, used once and never kept (D51). `confirmed` is the
+     * fingerprint from `useHostKeyQuestion`.
+     */
+    setUp: (id: number, password: string, confirmed: string | null): Promise<SshReply> =>
+      unwrap(() => commands.setUpServerSsh(id, password, confirmed), "SSH could not be set up").then((done) => {
         list.replace(done.servers);
         return { ok: true, text: `Ready: Muxo's key is on the server (host key ${done.fingerprint}).` };
       }, failed),
@@ -84,8 +87,8 @@ export function useServers() {
         failed,
       ),
     /** Checks the line added by hand and finishes the setup. */
-    confirm: (id: number): Promise<SshReply> =>
-      unwrap(() => commands.confirmServerSsh(id), "The key could not be checked").then((done) => {
+    confirm: (id: number, confirmed: string | null): Promise<SshReply> =>
+      unwrap(() => commands.confirmServerSsh(id, confirmed), "The key could not be checked").then((done) => {
         list.replace(done.servers);
         return { ok: true, text: `Ready: Muxo's key works (host key ${done.fingerprint}).` };
       }, failed),

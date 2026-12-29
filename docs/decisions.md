@@ -863,7 +863,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Abhängigkeiten:** `russh` 0.65 (Apache-2.0, reines Rust) ohne Standard-Features, nur mit `ring`: kein `aws-lc-rs` (C-Bibliothek, braucht CMake und NASM), kein `rsa` (RUSTSEC-2023-0071). `ring` und `tokio` kamen schon über rustls und Tauri mit, `rand` 0.10 über russh. Je SSH-Aktion eine kleine tokio-Laufzeit, damit `core` blockierend bleibt und ohne Tauri auskommt.
   - **Einrichten:** Muxo erzeugt einen ed25519-Schlüssel (Kommentar `muxo-server-<id>`), legt ihn zuerst in den Schlüsselbund (ohne Schlüsselbund wird nichts am Server geändert), fragt den Server nach seinen Anmeldemethoden (Anmeldung „none“), meldet sich mit dem Passwort an (`password` oder `keyboard-interactive`) und hängt `restrict,command="systemctl suspend" ssh-ed25519 … muxo-server-<id>` an `~/.ssh/authorized_keys`, nur wenn die Zeile fehlt (POSIX sh, `umask 077`). Danach meldet es sich zur Probe mit dem neuen Schlüssel an; erst dann gilt der Server als eingerichtet. Scheitert etwas, wird der Schlüssel wieder aus dem Schlüsselbund gelöscht. Das Passwort wird nie gespeichert oder geloggt.
   - **Suspend über:** polkit (Standard, `systemctl suspend`) oder sudo (`sudo -n systemctl suspend`), je Server. Muxo schreibt keine Regeln auf den Server; die Anleitung dafür kommt mit 2b-2.
-  - **Host-Schlüssel:** beim ersten Kontakt gemerkt (`host_key`, OpenSSH-Format), danach nur derselbe angenommen; ein anderer bricht mit Warnung und beiden Fingerabdrücken ab. Ändern sich Adresse, SSH-Benutzer, SSH-Port oder „Suspend über“, ist die Einrichtung hinfällig: `ssh_ready` und `host_key` werden gelöscht, der Schlüssel aus dem Schlüsselbund auch. Beim Löschen eines Servers ebenso.
+  - **Host-Schlüssel:** beim ersten Kontakt gemerkt (`host_key`, OpenSSH-Format), danach nur derselbe angenommen; ein anderer bricht mit Warnung und beiden Fingerabdrücken ab. Seit D250 bestätigt der Nutzer ihn vorher. Ändern sich Adresse, SSH-Benutzer, SSH-Port oder „Suspend über“, ist die Einrichtung hinfällig: `ssh_ready` und `host_key` werden gelöscht, der Schlüssel aus dem Schlüsselbund auch. Beim Löschen eines Servers ebenso.
   - **Test** meldet sich nur an und trennt: Der Schlüssel darf nur Suspend, jeder Befehl würde den Server schlafen legen. Ob die polkit-Regel greift, zeigt nur ein Suspend.
   - **Suspend:** Exit 0 = bestätigt; endet die Verbindung ohne Antwort, gilt das als „Verbindung verloren“ (der Server schläft meist sofort ein), die Online-Prüfung sagt es sicher. Ein Fehler nennt die Ausgabe des Servers und bei „Interactive authentication required“ bzw. „a password is required“ den fehlenden Schritt.
   - **Datenbank:** Schritt 2 der Tabelle `servers`: `ssh_user`, `ssh_port`, `suspend_via`, `host_key`, `ssh_set_up_at`. Benutzernamen nur aus Buchstaben, Ziffern, `_`, `-`, `.` (gehen in Shell-Befehle und Regeln).
@@ -3974,3 +3974,14 @@ SubDL, OpenSubtitles, SubSource und Jimaku hatten Schlüssel, Cache, Netzwerk un
 - **Befehle** (`commands/online.rs`): `online_key_status`, `set_online_key`, `remove_online_key`, `online_search`, `online_search_season`, `online_download`, je mit dem Dienst als erstem Wert. Sie ersetzen die gleichnamigen je Dienst aus D71, D72, D187, D194 und D195.
 - **Schlüssel und Umleitungen:** Muxo folgt Umleitungen selbst und schickt den Schlüssel nur an denselben Host mit demselben Protokoll. `ureq` hätte Kopfzeilen wie `X-API-Key` an einen fremden Host weitergegeben.
 - **Tests:** `online/mod.rs`, `online/http.rs` (lokale Server), die Tests der vier Dienste in `core/tests/`.
+
+## D250 – SSH: Fingerabdruck des Servers bestätigen, bevor Muxo sich anmeldet
+
+*2026-12-29*
+
+Entscheidung von gitrys zum offenen Punkt aus D51: Bisher vertraute Muxo beim ersten Kontakt jedem Host-Schlüssel und schickte gleich das Passwort. Antwortete ein anderer Rechner unter der Adresse, bekam er es.
+
+- **Ablauf:** Kennt Muxo den Server noch nicht, liest es nur den Host-Schlüssel (`unknown_host_key`, keine Anmeldung) und zeigt den Fingerabdruck mit dem Befehl, der ihn auf dem Server ausgibt. Erst nach „It matches“ meldet es sich an, und nur bei genau diesem Schlüssel. „Cancel“ hat den Fokus. Gleich für „Save“ mit Passwort und „Check“ (Weg ohne Passwort-Anmeldung).
+- **Das Backend prüft selbst:** `set_up` und `confirm` lehnen ohne bestätigten Fingerabdruck ab.
+- **Danach** gilt wie bisher nur der gemerkte Schlüssel; ein geänderter wird auch mit neuer Bestätigung abgelehnt, bis „Reset“ die Einrichtung verwirft (D51). Eingerichtete Server fragen nicht noch einmal.
+- **Tests:** `the_password_goes_only_to_the_host_key_the_user_confirmed` (`core/tests/ssh.rs`), `servers-settings.test.tsx`. Auf einem echten Server nicht geprüft.

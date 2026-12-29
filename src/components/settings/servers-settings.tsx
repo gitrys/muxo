@@ -4,6 +4,7 @@ import { commands, type KeepOnTime, type Server, type ServerInput, type SuspendV
 import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
+import { useHostKeyQuestion } from "@/hooks/use-host-key-question";
 import type { useServers } from "@/hooks/use-servers";
 import { SERVER_LIST } from "@/lib/navigation";
 import {
@@ -19,6 +20,7 @@ import {
 } from "@/lib/servers";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
+import { HostKeyDialog } from "./host-key-dialog";
 import { ServerGuide } from "./server-guide";
 import { ServerSsh } from "./server-ssh";
 import { FIELD, NumberField, SegmentedControl, SettingsSection } from "./settings-form";
@@ -49,6 +51,7 @@ export function ServersSettings({ servers, confirmRemoval }: { servers: Servers;
   const guide = useBackendValue(commands.serverGuideOpen, "The guide's state");
   const guideOpen = guide.value ?? true;
   const setGuideOpen = (open: boolean) => void guide.save(() => commands.setServerGuideOpen(open));
+  const { question, askHostKey } = useHostKeyQuestion();
   const list = servers.servers;
 
   if (list === null) {
@@ -81,7 +84,8 @@ export function ServersSettings({ servers, confirmRemoval }: { servers: Servers;
       // From now on the form edits the saved server, so a second try updates it.
       setEditing(id);
       setSettingUp(true);
-      const reply = await servers.setUp(id, password);
+      const host = await askHostKey({ ...input, id, name: input.name.trim() });
+      const reply = host.ok ? await servers.setUp(id, password, host.confirmed) : host;
       setSettingUp(false);
       if (!reply.ok) {
         setSetUpError(`Saved, but suspend is not set up: ${reply.text}`);
@@ -147,6 +151,7 @@ export function ServersSettings({ servers, confirmRemoval }: { servers: Servers;
         sharing). Muxo checks every 15 seconds, and every few seconds after Wake on LAN.
       </p>
       <ServerGuide server={chosen} servers={servers} open={guideOpen} onOpenChange={setGuideOpen} error={guide.error} />
+      {question && <HostKeyDialog {...question} />}
     </div>
   );
 }
