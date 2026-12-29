@@ -84,6 +84,18 @@ export const FRESH_STATE: PairState = {
   stretchOff: false,
 };
 
+/**
+ * What was typed, ticked and written for the two files of a row; it says nothing about others. The
+ * rest of the state names its file or measurement itself.
+ */
+const FILES_STATE = {
+  merge: FRESH_STATE.merge,
+  mergeError: FRESH_STATE.mergeError,
+  offset: FRESH_STATE.offset,
+  checked: FRESH_STATE.checked,
+  stretchOff: FRESH_STATE.stretchOff,
+} satisfies Partial<PairState>;
+
 /** A row of the list. `id` stays while files are added or chosen, so its state stays with it. */
 export type Pair = {
   id: number;
@@ -93,6 +105,16 @@ export type Pair = {
   code: string | null;
   state: PairState;
 };
+
+/**
+ * The state `pair` keeps with these files (D150 addendum): another file in place of one, or one taken out,
+ * drops the offset, the tick and "Written" of the old ones. Filling an empty side keeps them, as
+ * the offset may be typed before the files are chosen.
+ */
+function stateFor(pair: Pair, files: Pick<Pair, Slot>): PairState {
+  const left = (slot: Slot) => pair[slot] !== null && pair[slot] !== files[slot];
+  return left("reference") || left("other") ? { ...pair.state, ...FILES_STATE } : pair.state;
+}
 
 export function hasFiles(pair: Pair): boolean {
   return pair.reference !== null || pair.other !== null;
@@ -151,7 +173,7 @@ export function fileName(path: string): string {
 
 /**
  * The pairs after the backend paired `input` (from [`pairingInput`]): complete pairs stay as they
- * are; the open ones become the new rows. A row keeps the id and state of the open pair that had
+ * are; the open ones become the new rows. A row keeps the id and state (`stateFor`) of the open pair that had
  * its reference, else of the one that had its other file, else of a pair without files.
  */
 export function withPairing(
@@ -175,7 +197,8 @@ export function withPairing(
       take(reference === null ? undefined : open.find((p) => p.reference === reference)) ??
       take(other === null ? undefined : open.find((p) => p.other === other)) ??
       take(open.find((p) => !hasFiles(p) && !used.has(p.id)));
-    return { id: before?.id ?? newId(), reference, other, code: row.code ?? null, state: before?.state ?? FRESH_STATE };
+    const state = before === undefined ? FRESH_STATE : stateFor(before, { reference, other });
+    return { id: before?.id ?? newId(), reference, other, code: row.code ?? null, state };
   });
   const all = [...kept, ...rows];
   // Nothing to show: the single view's pair stays, with what was typed into it.
@@ -194,17 +217,22 @@ function orEmpty(pairs: Pair[], newId: () => number): Pair[] {
   return pairs.length > 0 ? pairs : [emptyPair(newId())];
 }
 
+function withSlot(pair: Pair, slot: Slot, path: string | null): Pair {
+  const files = { reference: pair.reference, other: pair.other, [slot]: path };
+  return { ...pair, ...files, state: stateFor(pair, files) };
+}
+
 /** The pairs without the files of `slot`; rows left without files go. */
 export function withoutGroup(pairs: readonly Pair[], slot: Slot, newId: () => number): Pair[] {
   return orEmpty(
-    pairs.map((p) => ({ ...p, [slot]: null })).filter(hasFiles),
+    pairs.map((p) => withSlot(p, slot, null)).filter(hasFiles),
     newId,
   );
 }
 
-/** The file chosen for `slot` of the row `id` (the single view's "Choose…"); its state stays. */
+/** The file chosen for `slot` of the row `id` (the single view's "Choose…"); see `stateFor` for what stays. */
 export function withFile(pairs: readonly Pair[], id: number, slot: Slot, path: string): Pair[] {
-  return pairs.map((p) => (p.id === id ? { ...p, [slot]: path } : p));
+  return pairs.map((p) => (p.id === id ? withSlot(p, slot, path) : p));
 }
 
 /** The row `step` before or after `id`, or `null` at either end. */

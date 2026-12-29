@@ -407,6 +407,38 @@ describe("AudioSyncTab: list of episodes and single view (D150)", () => {
   });
 });
 
+describe("AudioSyncTab: another file in a row (D150 addendum)", () => {
+  const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Offset in milliseconds" });
+  /** "Choose…" of the second file of the opened episode. */
+  async function chooseOther(path: string) {
+    vi.mocked(open).mockResolvedValue(path);
+    await userEvent.click(screen.getAllByRole("button", { name: /^Choose…/ })[1]);
+    await screen.findAllByText((text) => text.includes(path.slice(path.lastIndexOf("\\") + 1)));
+  }
+
+  it("drops the offset typed for the old file", async () => {
+    await measuredSeason();
+    fireEvent.doubleClick(row("S01E01").getByText("S01E01"));
+    await userEvent.clear(field());
+    await userEvent.type(field(), "1251");
+    await chooseOther(WEB(9));
+    expect(field().value).toBe("0");
+  });
+
+  it("does not take a track whose adding starts late as written for the new file", async () => {
+    const tab = await measuredSeason();
+    let started: (answer: { status: "ok"; data: number }) => void = () => {};
+    vi.mocked(commands.startAudioMerge).mockReturnValue(new Promise((resolve) => (started = resolve)));
+    fireEvent.doubleClick(row("S01E01").getByText("S01E01"));
+    await userEvent.click(button("Add track"));
+    await chooseOther(WEB(9));
+    await act(async () => started(ok(201)));
+    tab.setJobs([aligned(101, 1250, 30), aligned(102, -480, 29), aligned(103, 900, 20), merged(201)]);
+    await userEvent.click(button("All episodes"));
+    expect(status("S01E01")).not.toBe("Written");
+  });
+});
+
 describe("AudioSyncTab: ticks and “Add tracks to N files” (D151)", () => {
   it("ticks only the sure episodes after measuring; the header ticks all or none", async () => {
     const tab = await season();

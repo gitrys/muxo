@@ -25,6 +25,7 @@ import {
   withoutGroup,
   withPairing,
   type Pair,
+  type PairState,
   type Shared,
   type TrackLoad,
 } from "./audio-batch";
@@ -185,6 +186,34 @@ describe("withoutGroup and withFile", () => {
     const pairs = [pair(1, "/a.mkv", "/a.mka"), pair(2, "/b.mkv", null)];
     expect(withoutGroup(pairs, "reference", ids(9)).map((p) => [p.id, p.reference, p.other])).toEqual([[1, null, "/a.mka"]]);
     expect(withoutGroup([pair(2, "/b.mkv", null)], "reference", ids(9)).map((p) => p.id)).toEqual([9]);
+  });
+
+  // What was typed, ticked and written for one pair of files, and what names its file itself.
+  const used: PairState = {
+    ...FRESH_STATE,
+    align: { id: 5, key: "a" },
+    merge: { id: 7, target: "newFile" },
+    mergeError: "No space left",
+    offset: { text: "1251", edited: true },
+    checked: true,
+    stretchOff: true,
+  };
+  const forgotten: PairState = { ...FRESH_STATE, align: used.align };
+
+  it("forgets the offset, the tick and what was written once a file is another one", () => {
+    const row = { ...pair(1, "/a.mkv", "/a.mka"), state: used };
+    expect(withFile([row], 1, "other", "/x.mka")[0].state).toEqual(forgotten);
+    expect(withFile([row], 1, "reference", "/x.mkv")[0].state).toEqual(forgotten);
+    expect(withoutGroup([row], "other", ids(9))[0].state).toEqual(forgotten);
+  });
+
+  it("keeps them for the same file and for an offset typed before the files were chosen", () => {
+    const row = { ...pair(1, "/a.mkv", "/a.mka"), state: used };
+    expect(withFile([row], 1, "other", "/a.mka")[0].state).toEqual(used);
+    const open = { ...pair(1, "/a.mkv", null), state: used };
+    expect(withFile([open], 1, "other", "/a.mka")[0].state).toEqual(used);
+    const paired = [{ reference: 0, other: 0, code: null }];
+    expect(withPairing([open], { references: ["/a.mkv"], others: ["/a.mka"] }, paired, ids(9))[0].state).toEqual(used);
   });
 
   it("sets the chosen file of one row and keeps its state", () => {

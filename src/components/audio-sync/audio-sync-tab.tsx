@@ -374,6 +374,15 @@ export function AudioSyncTab({
   /** Changes the state of row `id`; a row gone meanwhile is left alone. */
   const patch = (id: number, change: (state: PairState) => Partial<PairState>) =>
     setPairs((before) => before.map((p) => (p.id === id ? { ...p, state: { ...p.state, ...change(p.state) } } : p)));
+  /** The same for what was started with the files of `p`: a row with other files by now is left alone. */
+  const patchFiles = (p: Pair, change: Partial<PairState>) =>
+    setPairs((before) =>
+      before.map((now) =>
+        now.id === p.id && now.reference === p.reference && now.other === p.other
+          ? { ...now, state: { ...now.state, ...change } }
+          : now,
+      ),
+    );
   const patchOpen = (change: Partial<PairState>) => patch(pair.id, () => change);
   const summary = result === null ? null : resultSummary(result, facts.stretching);
   const confidence = result === null ? null : confidenceOf(result);
@@ -712,8 +721,7 @@ export function AudioSyncTab({
   /** Adds the track of row `p` (with what follows from it, `f`) as `mergeTarget` says. */
   async function startMerge(p: Pair, f: PairFacts, mergeTarget: MergeTarget) {
     if (p.reference === null || p.other === null || f.addTrack === null || f.offsetMs === null) return;
-    const id = p.id;
-    patch(id, () => ({ mergeError: null }));
+    patchFiles(p, { mergeError: null });
     const request = {
       reference: p.reference,
       other: p.other,
@@ -730,9 +738,9 @@ export function AudioSyncTab({
     };
     try {
       const job = await unwrap(() => commands.startAudioMerge(request), "Adding the track could not start");
-      patch(id, () => ({ merge: { id: job, target: request.target } }));
+      patchFiles(p, { merge: { id: job, target: request.target } });
     } catch (e: unknown) {
-      patch(id, () => ({ mergeError: messageOf(e) }));
+      patchFiles(p, { mergeError: messageOf(e) });
     }
   }
 

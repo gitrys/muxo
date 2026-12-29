@@ -2501,6 +2501,8 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - `audio-batch.test.ts`: Gruppe, Eingabe der Paarung, IDs und Zustand nach der Paarung, Clear, Choose, Blättern, Konfidenz, Fakten, Status.
 - Ablauf in der App: e2e-Eintrag.
 
+**Nachtrag 2026-12-29 (Tiefenanalyse):** Mit „Choose…“ behielt die Zeile auch Versatz, „Written“, Häkchen und Tempo-Schalter der alten Datei, sodass ein falscher Versatz geschrieben werden konnte. Wird eine Datei der Zeile ersetzt oder herausgenommen, setzt `stateFor` (`lib/audio-batch.ts`) diese Werte jetzt zurück. Eine leere Seite zu füllen oder dieselbe Datei zu wählen, behält sie. Ein Schreibjob trägt sich nur in die Zeile ein, wenn sie noch dieselben Dateien hat; er läuft weiter und steht in der Aktivitätsliste. Tests: `audio-batch.test.ts`, `audio-sync-tab.test.tsx`.
+
 ---
 
 ## D151 – Audio Sync: Häkchen und „Add tracks to N files“ (Wunsch des Nutzers, Plan 2b von 2)
