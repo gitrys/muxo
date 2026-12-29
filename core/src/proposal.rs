@@ -2120,9 +2120,22 @@ fn apply_slot_conditions(
     }
 }
 
+/// A subtitle with fewer than one in this many of the longest one's lines is no copy of it, when
+/// that one has at least [`MIN_FULL_LINES`] (D233).
+const SHORT_PART: u32 = 4;
+const MIN_FULL_LINES: u32 = 100;
+
+/// About how many lines a subtitle shows, to compare formats: PGS stores two packets per line, to
+/// show it and to clear it.
+fn lines_of(track: &Track) -> Option<u32> {
+    let pgs = track.codec.to_ascii_uppercase().contains("PGS");
+    track.cues.map(|cues| if pgs { cues / 2 } else { cues })
+}
+
 /// Of the subtitles the rules keep with the same proposed name and language, only one stays: the
 /// best format by priority, else the first in the file (D25). Tracks the user kept by hand are
-/// left alone.
+/// left alone. A track with far fewer lines than another of its group is no copy of it (D233),
+/// perhaps an unmarked forced one: it stays and takes no other's place.
 fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &SubtitleDuplicates) {
     type Key = (Option<String>, Option<LanguageTag>);
     let mut groups: Vec<(Key, Vec<usize>)> = Vec::new();
@@ -2137,6 +2150,30 @@ fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &Subti
         }
     }
     for (_, members) in groups {
+        let longest = members
+            .iter()
+            .filter_map(|&i| Some((lines_of(infos[i].track)?, i)))
+            .max_by_key(|&(lines, i)| (lines, std::cmp::Reverse(i)));
+        let (short, members): (Vec<usize>, Vec<usize>) = members.into_iter().partition(|&i| {
+            longest.is_some_and(|(most, _)| {
+                most >= MIN_FULL_LINES
+                    && lines_of(infos[i].track).is_some_and(|lines| lines < most / SHORT_PART)
+            })
+        });
+        if let Some((_, long)) = longest {
+            for i in short {
+                keep[i].why.text = format!(
+                    "{}, not a copy of track {}: {} instead of {} cues",
+                    keep[i].why.text,
+                    infos[long].track.id,
+                    cue_text(infos[i].track, infos[i].track.cues.unwrap_or_default()),
+                    cue_text(
+                        infos[long].track,
+                        infos[long].track.cues.unwrap_or_default()
+                    ),
+                );
+            }
+        }
         let best = members
             .iter()
             .copied()
@@ -4089,6 +4126,41 @@ mod tests {
         );
         // An unranked format loses to a ranked one.
         assert!(get(&p, 4).keep_reason.contains("preferred format (SRT)"));
+    }
+
+    /// D233: an unmarked forced SRT does not take the place of the full PGS subtitle.
+    #[test]
+    fn a_short_subtitle_does_not_replace_a_full_one() {
+        let cues = |id, codec, cues| {
+            let mut t = sub_in(id, "de", "Deutsch", codec);
+            t.cues = cues;
+            t
+        };
+        let kept = |subtitles: Vec<Track>| {
+            let mut tracks = vec![video(), audio(1, "de")];
+            tracks.extend(subtitles);
+            kept_ids(&propose_default(&tracks))[2..].to_vec()
+        };
+        let pgs = |n| cues(2, "HDMV PGS", Some(n));
+        let srt = |n| cues(3, "SubRip/SRT", Some(n));
+        assert_eq!(kept(vec![pgs(2400), srt(30)]), [2, 3]);
+        // The same lines in both, PGS with two packets for each.
+        assert_eq!(kept(vec![pgs(2400), srt(1190)]), [3]);
+        // A third one is still a copy of the full one.
+        let vobsub = cues(4, "VobSub", Some(1200));
+        assert_eq!(kept(vec![pgs(2400), srt(30), vobsub]), [2, 3]);
+        // Unknown or small numbers prove nothing.
+        assert_eq!(kept(vec![pgs(2400), cues(3, "SubRip/SRT", None)]), [3]);
+        assert_eq!(kept(vec![pgs(80), srt(3)]), [3]);
+
+        let tracks = [video(), audio(1, "de"), pgs(2400), srt(30)];
+        let p = propose_default(&tracks);
+        let reason = &get(&p, 3).keep_reason;
+        assert!(
+            reason.starts_with("Kept: ")
+                && reason.ends_with("not a copy of track 2: 30 instead of 2400 cues"),
+            "{reason}"
+        );
     }
 
     #[test]

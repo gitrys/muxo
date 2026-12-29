@@ -3800,3 +3800,13 @@ Fund der Tiefenanalyse vom 2026-12-29: Scheiterte das Speichern der Dateiliste u
 - **Hinweise vom Laden** bleiben, bis der Nutzer sie schließt (D208).
 - **Nicht betroffen:** Regeln und Einstellungen; sie melden den Fehler sofort und ändern dann nichts.
 - **Tests:** `core/tests/library.rs` (`what_could_not_be_saved_is_saved_with_the_next_change`, `a_change_the_database_refuses_does_not_block_the_next`, `unreadable_stored_changes_are_dropped_and_reported`).
+
+## D233 – Doppelte Untertitelformate: ein kurzer Untertitel verdrängt keinen vollständigen
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Bei gleichem Namen und gleicher Sprache bleibt das bevorzugte Format (D25). Eine nicht markierte Forced-SRT mit 30 Einträgen verdrängte so einen vollständigen PGS-Untertitel.
+
+- **Regel** (`remove_duplicate_formats`): Hat ein Untertitel weniger als ein Viertel der Zeilen des längsten seiner Gruppe und dieser mindestens 100, gilt er nicht als Kopie. Beide bleiben, der Grund an der Spur nennt die Zahlen. PGS zählt je Zeile zwei Pakete und wird dafür halbiert.
+- **Bewusst nicht:** Der kurze Untertitel wird nicht als Forced markiert; die Erkennung aus der Cue-Anzahl vergleicht weiter nur gleiche Formate (D22). Ohne bekannte Cue-Anzahl bleibt es bei D25.
+- **Tests:** `proposal.rs` (`a_short_subtitle_does_not_replace_a_full_one`).
