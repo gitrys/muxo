@@ -15,7 +15,7 @@ use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
 use muxo_core::language::LanguageTag;
-use muxo_core::library::{self, Direction, EditsApplied, Library, TrackEdit};
+use muxo_core::library::{self, Direction, EditsApplied, FileStamp, Library, TrackEdit};
 use muxo_core::output_name::FileNaming;
 use muxo_core::remux::{self, RemuxKind, RemuxParams};
 use muxo_core::tmdb::{LocalTitle, Target, TmdbFound, TmdbMatch, TmdbType};
@@ -118,6 +118,67 @@ fn all_ended(snapshot: &JobsSnapshot) -> bool {
         .jobs
         .iter()
         .all(|j| !matches!(j.state, JobState::Queued | JobState::Running))
+}
+
+/// A file replaced after its analysis (D219): the plan was made for other tracks, so the job
+/// refuses before it writes; after a new analysis it runs.
+#[test]
+fn a_file_changed_since_its_analysis_is_not_remuxed() {
+    let dir = TempDir::new("remux-job-changed");
+    let (db, library, film) = library_with_film(&dir.0);
+    let out = dir.0.join("out");
+    fs::create_dir_all(&out).unwrap();
+    // After a restart the list still knows what it analysed.
+    let (loaded, _) = Library::load(Arc::clone(&db)).unwrap();
+    assert!(loaded.analysed_stamp(&film).is_some());
+    assert_eq!(
+        loaded.analysed_stamp(&film),
+        FileStamp::of(Path::new(&film))
+    );
+    let kind = RemuxKind::new(
+        Arc::clone(&library),
+        Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
+        Arc::new(|| {}),
+    );
+    let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
+    fs::copy(
+        repo_root().join("tests/fixtures/movies/test-subtitle-types.mkv"),
+        &film,
+    )
+    .unwrap();
+
+    remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &out,
+        std::slice::from_ref(&film),
+    )
+    .unwrap();
+    let snapshot = wait_for(&jobs, all_ended);
+    let job = &snapshot.jobs[0];
+    assert_eq!(job.state, JobState::Failed, "{job:?}");
+    assert!(
+        format!("{:?}", job.error).contains("changed since it was analysed"),
+        "{job:?}"
+    );
+    assert_eq!(
+        fs::read_dir(&out).unwrap().count(),
+        0,
+        "nothing was written"
+    );
+
+    let path = Path::new(&film);
+    let tracks = mkvmerge::identify(&mkvmerge_path(), path).unwrap();
+    library::lock(&library).set_result(path, Ok(tracks), FileStamp::of(path));
+    jobs.retry(job.id).unwrap();
+    let snapshot = wait_for(&jobs, all_ended);
+    assert_eq!(
+        snapshot.jobs[0].state,
+        JobState::Succeeded,
+        "{:?}",
+        snapshot.jobs[0]
+    );
+    jobs.shutdown();
 }
 
 /// "Remux all ready" takes exactly the files the window counts as ready (D83): both use one rule.

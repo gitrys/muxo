@@ -217,14 +217,20 @@ impl JobKind for QuickEditKind {
             .map_err(|e| AppError::Internal(format!("Invalid Quick-Edit parameters: {e}.")))?;
         // A queued job that was cancelled before it started does not run at all.
         context.check_cancelled()?;
-        let (name, tracks, proposal) = {
+        let (name, tracks, proposal, analysed) = {
             let library = library::lock(&self.library);
             let file = library.file(&params.path).ok_or_else(|| {
                 AppError::InvalidState(format!("{} is no longer in the file list.", params.path))
             })?;
             match &file.status {
                 FileStatus::Ready { tracks, proposal } => {
-                    (file.name.clone(), tracks.clone(), proposal.clone())
+                    let analysed = library.analysed_stamp(&params.path);
+                    (
+                        file.name.clone(),
+                        tracks.clone(),
+                        proposal.clone(),
+                        analysed,
+                    )
                 }
                 _ => {
                     return Err(AppError::InvalidState(format!(
@@ -241,6 +247,8 @@ impl JobKind for QuickEditKind {
         }
 
         let file = PathBuf::from(&params.path);
+        // The tracks alone do not tell: another file may have the same ones in other languages.
+        library::check_unchanged(&file, analysed)?;
         let warnings = edit_in_place(&mkvpropedit, &mkvmerge, &file, &tracks, &proposal)?;
 
         // The file changed: analysed again, so its tracks and proposal show what it has now.

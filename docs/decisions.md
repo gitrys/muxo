@@ -3618,3 +3618,15 @@ Fund der Tiefenanalyse vom 2026-12-29: Endete Muxo nach dem Tausch, aber vor dem
 - Liegt das Original eines früheren Versuchs noch da, lehnen `merge` und `swap_in` ab und nennen beide Dateien. Lässt sich der Name nicht prüfen, gilt er als belegt.
 - Jobs aus älteren Versionen haben keinen Stempel; sie laufen weiter und sind durch die Prüfung auf das Original geschützt. Keine Migration, weil die Job-Daten JSON sind.
 - **Tests:** `audio_merge.rs` (`a_second_swap_never_replaces_the_original`, `a_job_saved_before_the_stamp_is_read`) und `core/tests/audio_align.rs` (Retry nach dem Tausch mit und ohne liegendes Original).
+
+## D219 – Remux und Quick-Edit schreiben nur mit der analysierten Datei
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Wurde eine Datei nach der Analyse ersetzt oder geändert, lief der Remux mit dem Plan der alten Spuren, und die Kontrolle danach (D131) verglich nur mit diesem Plan. Quick-Edit verglich Anzahl, Nummer, Art und Codec der Spuren, aber keine Sprache.
+
+- Die Liste behält den Stempel (Größe, Änderungszeit) jeder Analyse auch im Speicher (`Library::analysed_stamp`); in der Datenbank stand er schon. `library::check_unchanged` vergleicht ihn mit der Datei, in beiden Jobs vor dem ersten Schreiben. Ohne Stempel gilt die Datei als geändert.
+- Der Job schlägt fehl und nennt den Grund. Muxo analysiert nicht von selbst neu, weil der Nutzer den neuen Vorschlag erst sehen soll. Nach „Re-analyse“ läuft „Retry“ durch.
+- Auch eine nur neu gesetzte Änderungszeit zählt als Änderung, wie schon beim Laden der Liste.
+- Der Spurvergleich in `quick_edit.rs` bleibt, weil er den Aufruf von mkvpropedit selbst schützt.
+- **Tests:** `remux_job.rs` (`a_file_changed_since_its_analysis_is_not_remuxed`), `quick_edit.rs` (`a_file_changed_since_its_analysis_is_not_edited`).

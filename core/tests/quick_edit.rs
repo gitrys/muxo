@@ -375,6 +375,38 @@ fn the_job_edits_analyses_again_and_marks_the_file() {
     jobs.shutdown();
 }
 
+/// The film replaced by one with the same tracks in another language (D219): numbers, kinds and
+/// codecs still fit, so only the stamp tells. Nothing is written.
+#[test]
+fn a_file_changed_since_its_analysis_is_not_edited() {
+    let dir = TempDir::new("quick-edit-changed");
+    let (db, library, path) = library_ready_for_quick_edit(&dir.0);
+    let kind = QuickEditKind::new(
+        Arc::clone(&library),
+        Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
+        Arc::new(|| {}),
+    );
+    let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
+    let edited = std::process::Command::new(mkvpropedit_path())
+        .args([&path, "--edit", "track:2", "--set", "language=fre"])
+        .status()
+        .unwrap();
+    assert!(edited.success());
+    let before = fs::read(&path).unwrap();
+
+    quick_edit::enqueue_quick_edit(&jobs, &library::lock(&library), std::slice::from_ref(&path))
+        .unwrap();
+    let snapshot = wait_for(&jobs, all_ended);
+    let job = &snapshot.jobs[0];
+    assert_eq!(job.state, JobState::Failed, "{job:?}");
+    assert!(
+        format!("{:?}", job.error).contains("changed since it was analysed"),
+        "{job:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before, "nothing was written");
+    jobs.shutdown();
+}
+
 /// Stands in for a Quick-Edit that runs until it is cancelled.
 struct Blocking;
 

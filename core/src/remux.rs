@@ -710,11 +710,12 @@ impl JobKind for RemuxKind {
             .map_err(|e| AppError::Internal(format!("Invalid remux parameters: {e}.")))?;
         // The proposal as it is now. Changes by hand, the original language among them, are
         // locked while the job is queued or running (D27); rules and TMDB answers are not.
-        let ((name, tracks, proposal), planned) = {
+        let ((name, tracks, proposal), planned, analysed) = {
             let library = library::lock(&self.library);
             (
                 remux_input(&library, &params.path)?,
                 planned_name(&library, &params.path)?,
+                library.analysed_stamp(&params.path),
             )
         };
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
@@ -726,6 +727,13 @@ impl JobKind for RemuxKind {
         report(0.0, &format!("Remuxing {name}…"));
 
         let source = PathBuf::from(&params.path);
+        // The plan is for the file as it was analysed (D219). Asked on a thread of its own, as in
+        // `remux_file`: the file may be on a server that is off.
+        let from = source.clone();
+        reach::unless_cancelled(Some(context.cancel_flag()), move || {
+            reach::check_host(&from, None)?;
+            library::check_unchanged(&from, analysed)
+        })?;
         let partial = params.partial();
         let mut last_percent = 0;
         let outcome = remux_file(

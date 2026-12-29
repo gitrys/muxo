@@ -402,6 +402,21 @@ impl FileStamp {
     }
 }
 
+/// Refuses to write from or into `file` when it is not the one that was analysed (D219): its
+/// tracks may be others now, though their numbers still fit. `analysed` is
+/// [`Library::analysed_stamp`]; without one nobody knows, which counts as changed.
+pub fn check_unchanged(file: &Path, analysed: Option<FileStamp>) -> Result<(), AppError> {
+    match FileStamp::of(file) {
+        None => Err(AppError::Io(format!("{} was not found.", file.display()))),
+        now if now == analysed => Ok(()),
+        _ => Err(AppError::InvalidState(format!(
+            "{} changed since it was analysed. Nothing was written. Re-analyse it first and check the tracks.",
+            file.file_name()
+                .map_or_else(|| file.to_string_lossy(), |n| n.to_string_lossy())
+        ))),
+    }
+}
+
 /// What adding paths did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
@@ -414,6 +429,8 @@ pub struct Added {
 #[derive(Debug, Default)]
 pub struct Library {
     files: Vec<LibraryFile>,
+    /// The stamp each file was analysed at, by its key (D219); as stored with the result.
+    stamps: HashMap<String, FileStamp>,
     /// Original languages set by hand for whole series, by series key.
     series_languages: HashMap<String, LanguageTag>,
     /// TMDB's answers for whole series, by series key (D29).
@@ -491,6 +508,11 @@ impl Library {
     /// The listed file `path`, without copying the list (ta_06 B4).
     pub fn file(&self, path: &str) -> Option<&LibraryFile> {
         self.files.iter().find(|f| f.path == path)
+    }
+
+    /// The stamp the tracks of `path` were read at, for [`check_unchanged`].
+    pub fn analysed_stamp(&self, path: &str) -> Option<FileStamp> {
+        self.stamps.get(path).copied()
     }
 
     /// The listed file `path` to change, or why there is none.
@@ -757,8 +779,14 @@ impl Library {
         };
         // A new analysis means the file is looked at anew: its remux is no longer the last word.
         file.remuxed = None;
-        if let Some(stamp) = stamp {
-            file.size = Some(stamp.size as f64);
+        match stamp {
+            Some(stamp) => {
+                file.size = Some(stamp.size as f64);
+                self.stamps.insert(key.clone(), stamp);
+            }
+            None => {
+                self.stamps.remove(&key);
+            }
         }
         let status = file.status.key();
         let edits = file.edits.to_json();

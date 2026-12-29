@@ -82,6 +82,7 @@ impl Library {
         let mut to_analyze = Vec::new();
         let mut changed = Vec::new();
         let mut unanalysed_new = HashSet::new();
+        let mut stamps = HashMap::new();
         let mut dropped_edits = Vec::new();
         let mut unreadable_remuxed = Vec::new();
         let mut unreadable_external = Vec::new();
@@ -145,7 +146,8 @@ impl Library {
                 .series
                 .as_ref()
                 .and_then(|s| series_tmdb.get(&s.key).cloned());
-            file.status = match FileStamp::of(&path) {
+            let stamp = FileStamp::of(&path);
+            file.status = match stamp {
                 None => FileStatus::Missing,
                 Some(now) => match row.stored_status(
                     now,
@@ -162,6 +164,10 @@ impl Library {
                     }
                 },
             };
+            // A stored result counts only at the stamp it was made at, so that is the one now.
+            if let (Some(stamp), FileStatus::Ready { .. }) = (stamp, &file.status) {
+                stamps.insert(row.path.clone(), stamp);
+            }
             // Never analysed (still pending when Muxo closed): new, it takes its subtitles (D96).
             if row.status == FileStatus::Pending.key() && file.status == FileStatus::Pending {
                 unanalysed_new.insert(row.path.clone());
@@ -254,6 +260,7 @@ impl Library {
                 // The steps end with the app (D63).
                 history: history::History::default(),
                 unanalysed_new,
+                stamps,
                 loose,
                 // The app gives Settings › File names right after loading (D127).
                 file_naming: FileNaming::default(),
