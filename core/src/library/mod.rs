@@ -117,7 +117,8 @@ pub const RULES_MIGRATIONS: TableMigrations = TableMigrations {
     );"],
 };
 
-/// Sets a file to a new status and drops its stored result, so it is analysed again.
+/// Sets a file to a new status and drops its stored result, so it is analysed again. Not for a file
+/// that is only missing: its result counts again when it comes back (D229).
 const RESET_STATUS: &str = "UPDATE library_files SET status = ?2, tracks = NULL, error = NULL,
      file_size = NULL, file_modified = NULL WHERE path = ?1";
 
@@ -434,6 +435,9 @@ pub struct Library {
     files: Vec<LibraryFile>,
     /// The stamp each file was analysed at, by its key (D219); as stored with the result.
     stamps: HashMap<String, FileStamp>,
+    /// The stamp of the stored result of each file that is missing, or was until its new analysis
+    /// (D229): the row in the database stays as it is, so nothing is lost while a server is off.
+    gone: HashMap<String, FileStamp>,
     /// Original languages set by hand for whole series, by series key.
     series_languages: HashMap<String, LanguageTag>,
     /// TMDB's answers for whole series, by series key (D29).
@@ -671,7 +675,10 @@ impl Library {
                     file.status = FileStatus::Pending;
                     // Added again: it takes the subtitles next to it again (D96).
                     self.unanalysed_new.insert(key.clone());
-                    reappeared.push(key);
+                    // A stored result stays until the new one: Muxo may close before it.
+                    if !self.gone.contains_key(&key) {
+                        reappeared.push(key);
+                    }
                     added.to_analyze.push(path);
                 }
                 continue;
@@ -783,7 +790,18 @@ impl Library {
             _ => (None, None),
         };
         // A new analysis means the file is looked at anew: its remux is no longer the last word.
-        file.remuxed = None;
+        // Not when the file was only away and is back unchanged (D229). A failed analysis is not
+        // about such a file (it was read before), so it still counts as unchanged for the next.
+        let keep_done = self
+            .gone
+            .get(&key)
+            .is_some_and(|was| stamp.is_none_or(|now| now == *was));
+        if !keep_done {
+            file.remuxed = None;
+        }
+        if !keep_done || matches!(file.status, FileStatus::Ready { .. }) {
+            self.gone.remove(&key);
+        }
         match stamp {
             Some(stamp) => {
                 file.size = Some(stamp.size as f64);
@@ -798,7 +816,8 @@ impl Library {
         self.save(|t| {
             t.execute(
                 "UPDATE library_files SET status = ?2, tracks = ?3, error = ?4, file_size = ?5,
-                 file_modified = ?6, edits = ?7, remuxed = NULL WHERE path = ?1",
+                 file_modified = ?6, edits = ?7,
+                 remuxed = CASE WHEN ?8 THEN remuxed ELSE NULL END WHERE path = ?1",
                 params![
                     key,
                     status,
@@ -806,7 +825,8 @@ impl Library {
                     error,
                     stamp.map(|s| s.size as i64),
                     stamp.map(|s| s.modified_ms),
-                    edits
+                    edits,
+                    keep_done
                 ],
             )
         });
@@ -878,7 +898,8 @@ impl Library {
 
     /// Sets each of `candidates` to pending when `found` says it exists, else to `Missing`, and
     /// saves that. Returns the files set to pending. A candidate removed or set to pending since
-    /// it was chosen is left alone: the list may have changed while the disk was asked.
+    /// it was chosen is left alone: the list may have changed while the disk was asked. The stored
+    /// result of a file that is gone, or was until now, stays (D229).
     pub fn apply_reset(&mut self, candidates: &[PathBuf], found: &[bool]) -> Vec<PathBuf> {
         let found: HashMap<&Path, bool> = candidates
             .iter()
@@ -902,8 +923,13 @@ impl Library {
                 continue;
             } else {
                 file.status = FileStatus::Missing;
+                if let Some(stamp) = self.stamps.get(&file.path) {
+                    self.gone.insert(file.path.clone(), *stamp);
+                }
             }
-            changed.push((file.path.clone(), file.status.key()));
+            if !self.gone.contains_key(&file.path) {
+                changed.push((file.path.clone(), file.status.key()));
+            }
         }
         if !changed.is_empty() {
             self.save(|t| {
@@ -920,6 +946,7 @@ impl Library {
     pub fn remove(&mut self, paths: &[String]) -> usize {
         let before = self.files.len();
         self.files.retain(|f| !paths.contains(&f.path));
+        self.gone.retain(|path, _| !paths.contains(path));
         let removed = before - self.files.len();
         self.save(|t| {
             for path in paths {

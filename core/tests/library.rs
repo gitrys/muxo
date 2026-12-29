@@ -209,16 +209,115 @@ fn a_deleted_file_is_missing_until_it_comes_back() {
     assert_eq!(status_of(&library, &files[0]), FileStatus::Missing);
     drop(library);
 
-    // Still missing after another restart (the state was saved).
+    // Still missing after another restart.
     let (library, _) = Library::load(open(&dir.0)).unwrap();
     assert_eq!(status_of(&library, &files[0]), FileStatus::Missing);
     drop(library);
 
-    // Back again: found on the next start and analysed.
+    // Back again, unchanged: its stored result counts (D229).
     fs::rename(&saved, &files[0]).unwrap();
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert!(to_analyze.is_empty(), "{to_analyze:?}");
+    assert!(matches!(
+        status_of(&library, &files[0]),
+        FileStatus::Ready { .. }
+    ));
+    drop(library);
+
+    // Changed while it was away: analysed again.
+    fs::rename(&files[0], &saved).unwrap();
+    drop(Library::load(open(&dir.0)).unwrap());
+    fs::copy(fixture("edge/formats/sample.mp4"), &files[0]).unwrap();
     let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
     assert_eq!(to_analyze, vec![files[0].clone()]);
     assert_eq!(status_of(&library, &files[0]), FileStatus::Pending);
+}
+
+/// D229: a server that is off when Muxo starts costs neither "Done" nor the changes by hand.
+#[test]
+fn done_survives_a_start_without_the_file() {
+    let dir = TempDir::new("library-done-away");
+    let files = media(&dir.0);
+    let (a, away) = (key(&files[0]), dir.0.join("away.mkv"));
+    let done = |library: &Library| file_of(library, &files[0]).remuxed.is_some();
+    add_and_analyze(&dir.0, &files[..1]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library
+        .edit_track(&a, 3, TrackChange::Default(Some(true)))
+        .unwrap();
+    library.mark_edited_in_place(&a, None);
+    drop(library);
+
+    fs::rename(&files[0], &away).unwrap();
+    drop(Library::load(open(&dir.0)).unwrap());
+    fs::rename(&away, &files[0]).unwrap();
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert!(to_analyze.is_empty() && done(&library));
+    assert_eq!(edit_count(&library, &files[0]), 1);
+    drop(library);
+
+    // Back while Muxo runs, by "Re-analyse" and by adding it again: analysed anew, still done.
+    for by_adding in [false, true] {
+        fs::rename(&files[0], &away).unwrap();
+        let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+        assert!(library.reanalyze(std::slice::from_ref(&a)).is_empty());
+        assert_eq!(status_of(&library, &files[0]), FileStatus::Missing);
+        fs::rename(&away, &files[0]).unwrap();
+        let to_analyze = if by_adding {
+            library.add_pending(vec![files[0].clone()]).to_analyze
+        } else {
+            library.reanalyze(std::slice::from_ref(&a))
+        };
+        assert_eq!(to_analyze, [files[0].clone()]);
+        let library = Mutex::new(library);
+        // mkvmerge missing: no verdict on the file, the next analysis has it.
+        analyze(&library, &to_analyze, no_mkvmerge());
+        let to_analyze = library::lock(&library).reanalyze(std::slice::from_ref(&a));
+        analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+        assert!(
+            done(&library.into_inner().unwrap()),
+            "by adding: {by_adding}"
+        );
+        let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+        assert!(to_analyze.is_empty() && done(&library), "saved");
+    }
+
+    // Gone while Muxo runs: also only away.
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    fs::rename(&files[0], &away).unwrap();
+    assert!(library.reanalyze(std::slice::from_ref(&a)).is_empty());
+    drop(library);
+    fs::rename(&away, &files[0]).unwrap();
+    let (mut library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert!(to_analyze.is_empty() && done(&library));
+
+    // Never away: "Re-analyse" looks at the file anew, as before.
+    let to_analyze = library.reanalyze(std::slice::from_ref(&a));
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    assert!(!done(&library.into_inner().unwrap()));
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert!(!done(&library));
+}
+
+/// D229: another file under the same name is not done.
+#[test]
+fn done_goes_when_the_file_comes_back_changed() {
+    let dir = TempDir::new("library-done-changed");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.mark_edited_in_place(&key(&files[0]), None);
+    fs::remove_file(&files[0]).unwrap();
+    assert!(library.reanalyze(&[key(&files[0])]).is_empty());
+    fs::copy(fixture("align/reference.mkv"), &files[0]).unwrap();
+    let to_analyze = library.reanalyze(&[key(&files[0])]);
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    assert_eq!(
+        file_of(&library.into_inner().unwrap(), &files[0]).remuxed,
+        None
+    );
 }
 
 #[test]

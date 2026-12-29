@@ -223,6 +223,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Die Spuränderungen (MVP 3) kommen später in eigene Tabellen; die Analyse wird mit MVP 2 ein Job und parallel.
   - Ist die Datenbank nicht verfügbar (D16), arbeitet die Liste nur im Speicher.
+- **Nachtrag (2026-12-29, D229):** Das Ergebnis einer fehlenden Datei bleibt gespeichert und gilt wieder, wenn sie unverändert zurückkommt.
 
 ## D18 – Serien erkennen und gruppieren
 
@@ -3750,3 +3751,14 @@ Fund der Tiefenanalyse vom 2026-12-29: Endete `authorized_keys` ohne Zeilenumbru
 - **Entfernen** (`removeKeyCommand`): nur Zeilen, die mit `restrict,command=` beginnen, also von Muxo stammen.
 - **Bewusst nicht:** Bereits verklebte Zeilen repariert Muxo nicht; an fremden Schlüsseln ändert es nichts. Wer eine hat, trennt sie von Hand.
 - **Tests:** `ssh.rs` führt den Befehl in einer echten Shell aus (keine Datei, leer, mit und ohne Umbruch, je zweimal), `ssh-guide.test.ts`. Auf einem echten Server nicht geprüft.
+
+## D229 – Fehlende Dateien verlieren nichts (NAS aus)
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Startete Muxo ohne das NAS, verwarf es die gespeicherte Analyse aller Dateien darauf. War das NAS wieder da, liefen sie neu durch die Analyse, und die nahm „Done“ weg (D27). „Remux all“ hätte sie noch einmal geschrieben.
+
+- **„Missing“ wird nicht mehr gespeichert**, wenn es ein Ergebnis gibt: Die Zeile in `library_files` bleibt, wie sie war. Beim nächsten Start gilt sie wieder, solange Größe und Änderungszeit stimmen (D17).
+- **Rückkehr, während Muxo läuft** („Re-analyse“, erneutes Hinzufügen): Die Datei wird neu analysiert, „Done“ bleibt bei gleicher Größe und Änderungszeit (`Library.gone`), auch wenn dazwischen eine Analyse an einem fehlenden Tool scheitert.
+- **Unverändert:** Eine geänderte Datei verliert „Done“, ebenso „Re-analyse“ bei einer Datei, die nie fehlte. Muxo merkt weiterhin nicht von selbst, dass das NAS wieder da ist.
+- **Tests:** `core/tests/library.rs` (`done_survives_a_start_without_the_file`, `done_goes_when_the_file_comes_back_changed`, `a_deleted_file_is_missing_until_it_comes_back`).

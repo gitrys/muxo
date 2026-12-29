@@ -6,7 +6,8 @@ impl Library {
     /// Loads the saved list. A stored result counts only if the file's size and modification time
     /// are unchanged and it is not a failure caused outside the file (a missing tool, say); other
     /// files are set to pending and returned for analysis. Files that no longer exist become
-    /// `Missing`. The new states are saved.
+    /// `Missing`; their stored result stays for when they are back (D229). The other new states are
+    /// saved.
     pub fn load(db: Arc<Db>) -> Result<(Library, Vec<PathBuf>), AppError> {
         let (rows, stored_series, stored_rules, stored_series_tmdb) = db.read(|c| {
             let mut statement = c.prepare(
@@ -83,6 +84,7 @@ impl Library {
         let mut changed = Vec::new();
         let mut unanalysed_new = HashSet::new();
         let mut stamps = HashMap::new();
+        let mut gone = HashMap::new();
         let mut dropped_edits = Vec::new();
         let mut unreadable_remuxed = Vec::new();
         let mut unreadable_external = Vec::new();
@@ -172,7 +174,9 @@ impl Library {
             if row.status == FileStatus::Pending.key() && file.status == FileStatus::Pending {
                 unanalysed_new.insert(row.path.clone());
             }
-            if file.status.key() != row.status {
+            if let (FileStatus::Missing, Some(stored)) = (&file.status, row.stamp()) {
+                gone.insert(row.path, stored);
+            } else if file.status.key() != row.status {
                 changed.push((row.path, file.status.clone()));
             }
             files.push(file);
@@ -261,6 +265,7 @@ impl Library {
                 history: history::History::default(),
                 unanalysed_new,
                 stamps,
+                gone,
                 loose,
                 // The app gives Settings › File names right after loading (D127).
                 file_naming: FileNaming::default(),
@@ -288,6 +293,14 @@ struct StoredRow {
 }
 
 impl StoredRow {
+    /// The stamp the stored result was made at.
+    fn stamp(&self) -> Option<FileStamp> {
+        Some(FileStamp {
+            size: u64::try_from(self.size?).ok()?,
+            modified_ms: self.modified_ms?,
+        })
+    }
+
     /// The stored result if it is complete, the file is unchanged and the result is not a failure
     /// worth another try; `None` means "analyse again".
     fn stored_status(
@@ -299,11 +312,7 @@ impl StoredRow {
         title: &str,
         external: &[ExternalSubtitle],
     ) -> Option<FileStatus> {
-        let stored = FileStamp {
-            size: u64::try_from(self.size?).ok()?,
-            modified_ms: self.modified_ms?,
-        };
-        if stored != now {
+        if self.stamp()? != now {
             return None;
         }
         match self.status.as_str() {
