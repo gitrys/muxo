@@ -29,7 +29,7 @@ import { BackButton, type BackTarget } from "@/components/back-button";
 import { FileListAside } from "@/components/file-list-aside";
 import { seriesTreeEntries, seriesTreeOf } from "@/components/file-list-menu";
 import { SectionHeader } from "@/components/group-section-header";
-import { CHIP, CHIP_OFF } from "@/components/original-language-picker";
+import { CHIP, CHIP_OFF, useLanguageNames } from "@/components/original-language-picker";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -43,6 +43,7 @@ import { useSubdlKey } from "@/hooks/use-subdl-key";
 import { useJimakuKey } from "@/hooks/use-jimaku-key";
 import { useSubSourceKey } from "@/hooks/use-subsource-key";
 import { messageOf, refusalOf, unwrap } from "@/lib/backend";
+import { languageLabel } from "@/lib/language-dialog";
 import {
   EMPTY_FORM,
   actionsBlocked,
@@ -68,6 +69,7 @@ import {
   targetFile,
   titleLine,
   namesOf,
+  noResultsNote,
   wantsJapanese,
   needsSevenZip,
   NEEDS_SEVEN_ZIP,
@@ -586,6 +588,11 @@ export function OnlineSubtitlesTab({
   };
 
   const result = search.phase === "done" ? search.result : null;
+  const { names: languageNames } = useLanguageNames();
+  const nameOfLanguage = (code: string) => {
+    const name = languageLabel(languageNames, code.toLowerCase());
+    return name === code.toLowerCase() ? code : name;
+  };
   // The languages picked in the quick filter (W7, D208); none: all. Codes a new search lacks do not count.
   const [pickedLanguages, setPickedLanguages] = useState<ReadonlySet<string>>(new Set());
   const resultLanguages = (result?.groups ?? []).map((g) => ({
@@ -1073,6 +1080,7 @@ export function OnlineSubtitlesTab({
                 onFilter={setFilter}
                 onRefresh={() => void run(last, true)}
                 onOpenTitle={openTitle}
+                noResults={noResultsNote(result, last.query.languages, nameOfLanguage)}
                 languages={resultLanguages}
                 onLanguage={toggleResultLanguage}
               />
@@ -1160,6 +1168,7 @@ export function OnlineSubtitlesTab({
           season={bestFor.season}
           group={bestFor.group}
           files={byPath}
+          service={namesOf(sources)}
           downloads={
             // A list from several counts on several quotas: the dialog checks none (D190); SubSource and Jimaku have none.
             sources.length > 1 || sources[0] === "subSource" || sources[0] === "jimaku"
@@ -1246,6 +1255,7 @@ function ResultsHeader({
   onFilter,
   onRefresh,
   onOpenTitle,
+  noResults,
   languages,
   onLanguage,
 }: {
@@ -1259,6 +1269,8 @@ function ResultsHeader({
   onFilter: (filter: ResultFilter) => void;
   onRefresh: () => void;
   onOpenTitle: (title: SubdlTitle) => void;
+  /** Which searched languages have no result (D225); `null` when each has one. */
+  noResults: string | null;
   /** The languages of the results for the quick filter, with their counts (W7). */
   languages: { code: string; name: string; count: number; on: boolean }[];
   onLanguage: (code: string) => void;
@@ -1299,6 +1311,12 @@ function ResultsHeader({
         <p role="alert" className="flex items-center gap-1.5 text-xs text-warning">
           <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {result.partial}
+        </p>
+      )}
+      {noResults !== null && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Info className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+          {noResults}
         </p>
       )}
       {result.titles.length > 1 && (

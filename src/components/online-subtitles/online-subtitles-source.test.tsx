@@ -25,6 +25,7 @@ vi.mock("@/bindings", async (importOriginal) => {
       subdlSearch: vi.fn(),
       opensubtitlesSearch: vi.fn(),
       opensubtitlesAccount: vi.fn(),
+      allLanguages: vi.fn(),
       collapsedGroups: vi.fn(),
       setCollapsedGroups: vi.fn(),
     },
@@ -133,6 +134,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     );
     vi.mocked(commands.subdlFiles).mockResolvedValue(ok([]));
     vi.mocked(commands.subdlAccount).mockReturnValue(new Promise(() => {}));
+    vi.mocked(commands.allLanguages).mockResolvedValue(ok([{ code: "de", name: "German" }, { code: "en", name: "English" }]));
     vi.mocked(commands.collapsedGroups).mockResolvedValue(ok([]));
     vi.mocked(commands.subdlSearch).mockResolvedValue(ok(empty("subdl")));
     vi.mocked(commands.opensubtitlesSearch).mockResolvedValue(ok(empty("openSubtitles")));
@@ -168,6 +170,20 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await pickOnly(user, "Jimaku");
     expect(await screen.findByText(/Jimaku has no subtitles for this search/)).toBeTruthy();
     expect(commands.jimakuSearch).toHaveBeenCalledWith(query, null, false);
+  });
+
+  it("says which searched language has no result (D225)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.subdlSearch).mockResolvedValue(ok(found("subdl", "Film.SubDL")));
+    renderTab();
+    await serviceList();
+    const add = screen.getByRole("textbox", { name: /language/i });
+    await user.type(add, "de{Enter}");
+    await user.type(add, "en{Enter}");
+    await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Film");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("No results in German.")).toBeTruthy();
+    expect(vi.mocked(commands.subdlSearch).mock.calls[0][0].languages).toEqual(["DE", "EN"]);
   });
 
   it("without an OpenSubtitles key it says so and leads to its settings", async () => {

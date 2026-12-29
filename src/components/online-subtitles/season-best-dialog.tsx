@@ -28,13 +28,14 @@ function optionText(subtitle: SubdlSubtitle, path: string): string {
  * The best result of one language for each listed episode of a season (D169 addendum), laid out
  * like the season dialog of D60: a row per episode with its single results, best first, preset
  * where the rules want the language and the episode lacks it. Each chosen result is one download
- * of SubDL's daily quota, so the count stands next to what is left, and more than that is
- * blocked. `onAdd` gets the chosen results in episode order.
+ * of the service's daily quota, so the count stands next to what is left, and more than that is
+ * blocked; without a known quota nothing is said about one (D225). `onAdd` gets the chosen results in episode order.
  */
 export function SeasonBestDialog({
   season,
   group,
   files,
+  service,
   downloads,
   onAdd,
   onCancel,
@@ -42,7 +43,9 @@ export function SeasonBestDialog({
   season: Season;
   group: SubdlGroup;
   files: ReadonlyMap<string, SubdlFile>;
-  /** SubDL's download quota; `null` when it gives none. */
+  /** Who the results come from, as the window names it. */
+  service: string;
+  /** The service's download quota; `null` when it gives none. */
   downloads: SubdlQuota | null;
   onAdd: (subtitles: SubdlSubtitle[]) => void;
   onCancel: () => void;
@@ -67,7 +70,8 @@ export function SeasonBestDialog({
           </DialogTitle>
           <DialogDescription>
             Each episode starts with its best result where it lacks {group.name}: made for its release first, then a
-            full subtitle, with or without HI as the rules want. Each one is a download of SubDL’s daily quota.
+            full subtitle, with or without HI as the rules want.
+            {downloads !== null && ` Each one is a download of ${service}’s daily quota.`}
           </DialogDescription>
         </div>
         <ul className="flex min-h-0 flex-col divide-y overflow-y-auto rounded-md border" aria-label="Episodes">

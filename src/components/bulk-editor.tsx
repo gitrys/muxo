@@ -316,8 +316,8 @@ export function BulkEditor({
       <p className="text-xs text-muted-foreground">
         Keep changes a track in every episode that has it; a cell changes it in one{" "}
         {season ? "episode" : "season"} only. Changes become each episode&apos;s own, as in its track table, and
-        are written with the next remux. Open a row to set the language of its tracks, or Default, Original or Enabled
-        the same way; Default on one track clears it on the other tracks of its kind in that episode.
+        are written with the next remux. Open a row to set the language of its tracks, or Default or Original the
+        same way; Default on one track clears it on the other tracks of its kind in that episode.
       </p>
     </div>
   );

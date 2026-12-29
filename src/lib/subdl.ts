@@ -194,6 +194,27 @@ export function namesOf(sources: readonly OnlineSource[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/**
+ * "No results in German.": the searched languages without a result (D225); `null` when each has one, when
+ * no language was named or when there are no results at all, which has a text of its own. `PT-BR` counts
+ * for the searched `PT`, as in `mergeResults`. With pages left to load it says that this is not final.
+ */
+export function noResultsNote(
+  result: SubdlResult,
+  languages: readonly string[],
+  nameOf: (code: string) => string,
+): string | null {
+  if (result.count === 0) return null;
+  const found = new Set(result.groups.flatMap((g) => [g.code.toUpperCase(), g.code.split("-")[0].toUpperCase()]));
+  const without = languages.filter((code) => !found.has(code.toUpperCase())).map(nameOf);
+  if (without.length === 0) return null;
+  const names = without.length === 1 ? without[0] : `${without.slice(0, -1).join(", ")} or ${without[without.length - 1]}`;
+  const { pagesLoaded, totalPages } = result;
+  return totalPages > pagesLoaded
+    ? `No results in ${names} so far: ${pagesLoaded} of ${totalPages} pages are loaded.`
+    : `No results in ${names}.`;
+}
+
 /** Whether a search asks for Japanese (or any language): only then is Jimaku worth asking among several (D196, D199). */
 export function wantsJapanese(languages: readonly string[]): boolean {
   return languages.length === 0 || languages.some((l) => l.toUpperCase() === "JA");

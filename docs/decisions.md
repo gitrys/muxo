@@ -3701,3 +3701,15 @@ Fund der Tiefenanalyse vom 2026-12-29.
 - **Flags entfernter Spuren** (D97, Nachtrag 3): grau statt blau, sonst wirkten mehrere Untertitel zugleich als Default. Der Tooltip sagt „on in the file“ bzw. „on, set by you“.
 - **Bulk-Matrix:** „6/6“ stand bei behaltenen und entfernten Spuren gleich da. Entfernt trägt jetzt „×“, teilweise „−“, in einer Staffel mit mehreren Spuren je Folge „1/2“; „✓“ steht bei einem eingeschalteten Flag einer Staffel. Die Legende zeigt dieselben Zeichen.
 - **Tests:** `registry.test.ts`, `track-table-removed-flags.test.tsx`, `bulk-editor.test.tsx`.
+
+## D225 – Leere Sprachen benennen, Texte ohne Internes
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29.
+
+- **Online subtitles:** Gesuchte Sprachen ohne Treffer fehlten einfach in der Liste. Der Kopf der Treffer sagt jetzt „No results in German.“ (`noResultsNote`); sind nicht alle Seiten geladen, „so far: 3 of 7 pages are loaded“. `PT-BR` zählt für das gesuchte `PT`. Ganz ohne Treffer bleibt der bisherige Text.
+- **„Add to episodes…“** nennt das Tageskontingent des benutzten Dienstes statt immer das von SubDL; ohne bekanntes Kontingent (SubSource, Jimaku, mehrere Dienste) entfällt der Satz.
+- **Lange Hinweise in Settings** (`LongHint`): zwei Sätze sichtbar, der Rest als Liste hinter „More“. Nichts gekürzt.
+- **Entscheidungsnummern** wie „(D174)“ standen in zwei Texten von Audio sync; `style-guard.test.ts` meldet sie künftig in jedem Text der Oberfläche. Die Hilfe im Bulk-Editor nennt „Enabled“ nicht mehr (D206).
+- **Tests:** `subdl.test.ts`, `online-subtitles-source.test.tsx`, `season-best-dialog.test.tsx`, `profiles-editor.test.tsx`, `style-guard.test.ts`.

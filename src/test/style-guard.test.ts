@@ -25,6 +25,17 @@ const files = Object.entries(SOURCES).map(([key, source]) => ({
   lines: codeLines(source),
 }));
 
+/**
+ * The source without any comment, line breaks kept: notes like "(D157)" belong in comments, also those that
+ * run over several lines in JSX.
+ */
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, "")).replace(/(^|\s)\/\/.*$/gm, "$1");
+}
+
+/** A number of docs/decisions.md, which means nothing to the user. */
+const DECISION_NUMBER = /\bD\d{1,3}\b/;
+
 const PALETTE =
   "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 const UTILITY = "text|bg|border|ring|fill|stroke|from|to|via|outline|decoration|divide|placeholder|caret|shadow";
@@ -112,6 +123,21 @@ describe("style guard", () => {
           return pattern.test(ok === undefined ? line : line.replace(new RegExp(ok, "g"), ""));
         })
         .map(([n, line]) => `${file}:${n}: ${line.trim()}`),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it("tells a decision number in a text from one in a comment", () => {
+    const source = ['/** Rows (D157),', ' * D42. */', '{/* one', '  two (D74). */}', 'const a = 1; // D20', 'title="Another speed (D174)"'].join("\n");
+    const hits = withoutComments(source).split("\n").flatMap((line, i) => (DECISION_NUMBER.test(line) ? [i + 1] : []));
+    expect(hits).toEqual([6]);
+  });
+
+  it("shows no decision number in the window (D225)", () => {
+    const hits = Object.entries(SOURCES).flatMap(([file, source]) =>
+      withoutComments(source)
+        .split("\n")
+        .flatMap((line, i) => (DECISION_NUMBER.test(line) ? [`${file}:${i + 1}: ${line.trim()}`] : [])),
     );
     expect(hits).toEqual([]);
   });

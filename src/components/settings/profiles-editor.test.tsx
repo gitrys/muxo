@@ -167,6 +167,18 @@ describe("ProfilesEditor: the sentence over a slot's conditions", () => {
     expect(document.body.innerHTML.match(/with Active off takes no (tracks|subtitles): they count as tracks no slot takes/g)).toHaveLength(2);
     expect(document.body.innerHTML).not.toMatch(/switches them off/);
   });
+
+  it("keeps two sentences over each list and the rest behind More (D225)", async () => {
+    const { user } = await shown();
+    const audio = document.querySelector<HTMLElement>('[data-setting="Audio, in this order"]');
+    if (audio === null) throw new Error("no audio row");
+    const details = audio.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toMatch(/^More.*With Best only, a worse copy.*One audio track always stays\.$/);
+    expect(details?.parentElement?.firstChild?.textContent).toMatch(/^Each slot keeps .* or none\.\s*$/);
+    await user.click(within(audio).getByText("More"));
+    expect(details?.open).toBe(true);
+  });
 });
 
 // D79: each profile folds, by name, kept by the backend; folded, its header sums it up.

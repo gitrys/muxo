@@ -1228,7 +1228,7 @@ export function AudioSyncTab({
         </label>
         {saveAs(target, null, writingAny, () => setAskingAll(false))}
         {rows.some((r) => stretchable(r.facts.result)) && (
-          <span className="flex flex-wrap items-center gap-2" title="For the episodes that run at another speed (D174)">
+          <span className="flex flex-wrap items-center gap-2" title="For the episodes that run at another speed">
             <span className="text-xs text-muted-foreground">Stretch</span>
             {stretchChoice(writingAny)}
           </span>
@@ -1632,7 +1632,7 @@ export function AudioSyncTab({
               <SettingRow
                 name="Track"
                 stacked
-                hint="Written into the reference. The offset holds for the whole file, so another track of it can be added (D156)."
+                hint="Written into the reference. The offset holds for the whole file, so another track of it can be added."
               >
                 <select
                   aria-label="Audio track to add"

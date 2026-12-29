@@ -41,7 +41,7 @@ import { profileAnchor } from "@/lib/reason-source";
 import { cn } from "@/lib/utils";
 import { ChipList } from "./chip-list";
 import { ItemActions, type Update } from "./list-controls";
-import { ChangedDot, FIELD, ResetButton, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+import { ChangedDot, FIELD, LongHint, ResetButton, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
 
 /** What happens to audio and subtitle tracks no slot of the profile takes (D138, D183). */
 const UNLISTED_CHOICES: { value: Unlisted; label: string }[] = [
@@ -488,7 +488,20 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them. A slot switches its tracks on, also those the file switched off. A slot with Active off takes no tracks: they count as tracks no slot takes, and it is never the Default slot. With Best only, a worse copy of the same sound goes: same title apart from codec and channels, at most as many channels, a worse or equal format by the order under Duplicates and dubs › Audio formats (a format not listed never goes); a stereo or mono track only goes next to one with the same channels. One audio track always stays."
+        hint={
+          <LongHint
+            more={[
+              "A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them.",
+              "A slot switches its tracks on, also those the file switched off.",
+              "A slot with Active off takes no tracks: they count as tracks no slot takes, and it is never the Default slot.",
+              "With Best only, a worse copy of the same sound goes: same title apart from codec and channels, at most as many channels, a worse or equal format by the order under Duplicates and dubs › Audio formats (a format not listed never goes); a stereo or mono track only goes next to one with the same channels.",
+              "One audio track always stays.",
+            ]}
+          >
+            Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes
+            the default track; one slot can be the Default slot, or none.
+          </LongHint>
+        }
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -594,7 +607,18 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Subtitles, in this order"
-        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them; an SDH slot starts with “no Full” in its own language. A slot switches its subtitles on, also those the file switched off. A slot with Active off takes no subtitles: they count as tracks no slot takes, and it is never the Default slot."
+        hint={
+          <LongHint
+            more={[
+              "A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them; an SDH slot starts with “no Full” in its own language.",
+              "A slot switches its subtitles on, also those the file switched off.",
+              "A slot with Active off takes no subtitles: they count as tracks no slot takes, and it is never the Default slot.",
+            ]}
+          >
+            Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default
+            slot becomes the default track; one slot can be the Default slot, or none.
+          </LongHint>
+        }
         stacked
       >
         <ol className="flex flex-col gap-1">

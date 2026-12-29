@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { CircleAlert } from "lucide-react";
+import { ChevronRight, CircleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LINKED_FRAME } from "@/lib/linked";
 import { digitsOf } from "@/lib/rule-draft";
@@ -140,7 +140,7 @@ export function SettingRow({
           {/* Below the name the control takes the width, so "Reset" goes next to the name. */}
           {stacked && resettable && <ResetButton name={name} disabled={disabled} onReset={onReset} />}
         </span>
-        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+        {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
       </div>
       {stacked ? (
         children
@@ -151,6 +151,31 @@ export function SettingRow({
         </span>
       )}
     </div>
+  );
+}
+
+/** A long hint: what most people need stays visible, the rest opens with "More" (D225). */
+export function LongHint({ children, more }: { children: ReactNode; more: string[] }) {
+  return (
+    <>
+      {children}
+      <details className="group">
+        <summary
+          className={cn(
+            "flex w-fit cursor-pointer list-none items-center gap-0.5 rounded-sm py-0.5 font-medium text-foreground",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden",
+          )}
+        >
+          <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" aria-hidden />
+          More
+        </summary>
+        <ul className="flex list-disc flex-col gap-0.5 pt-0.5 pb-1 pl-5">
+          {more.map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+      </details>
+    </>
   );
 }
 

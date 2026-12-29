@@ -20,6 +20,7 @@ import {
   missingLabel,
   missingTitle,
   mergeResults,
+  noResultsNote,
   parseSearchText,
   queryOf,
   actionsBlocked,
@@ -177,6 +178,17 @@ describe("one list from both services (D190)", () => {
     requestsUsed: 0,
     account: null,
     ...over,
+  });
+
+  it("names the searched languages without a result (D225)", () => {
+    const names: Record<string, string> = { DE: "German", FR: "French", ES: "Spanish" };
+    const note = (over: Partial<SubdlResult_Serialize>, languages: string[]) =>
+      noResultsNote(answer({ groups: [lang("EN", "English", []), lang("PT-BR", "Portuguese (BR)", [])], count: 2, ...over }), languages, (c) => names[c] ?? c);
+    expect(note({}, ["EN", "DE"])).toBe("No results in German.");
+    expect(note({}, ["DE", "EN", "FR", "ES"])).toBe("No results in German, French or Spanish.");
+    expect(note({ pagesLoaded: 3, totalPages: 7 }, ["DE"])).toBe("No results in German so far: 3 of 7 pages are loaded.");
+    // OpenSubtitles answers PT-BR for PT; any language; nothing found at all.
+    expect([note({}, ["EN", "PT"]), note({}, []), note({ groups: [], count: 0 }, ["DE"])]).toEqual([null, null, null]);
   });
 
   it("puts each language together in the chosen order, results that fit first", () => {
