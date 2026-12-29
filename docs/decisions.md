@@ -1530,6 +1530,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Nicht automatisch testbar: Menüs, Flag-Klicks und der Dialog in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.
 - **Nachtrag (2026-11-30, nach dem Test des Nutzers):** „Kein automatisches Keep“ passte nicht zu dem, was ein Klick meint. Default, Original und Enabled wirken nur in der fertigen Datei; schaltet der Nutzer eines davon an einer entfernten Spur **ein**, will er die Spur. Dieselbe Änderung setzt deshalb Keep von Hand (`TrackChange::asks_for_the_track`, `Library::edit_track`); ein Rückgängig nimmt beides zurück, weil die History die Edits der Datei vor der Änderung sichert. Ausschalten behält nichts. Forced, SDH und Commentary bleiben wie oben: Sie sagen, was die Spur ist (etwa nach einem Blick in „View cues…“), und die Regeln ordnen sie neu ein. Test: `default_on_a_removed_track_keeps_it` (`core/tests/library.rs`).
 - **Nachtrag 2 (2026-11-30, nach dem nächsten Test):** Ein zweiter Klick auf Default schaltete das Flag aus, das mitgesetzte Keep blieb stehen („1 change by you“, Spur weiter behalten). Ein Keep, das ein Flag mitbringt, ist jetzt markiert (`TrackEdits::keep_by_flag`, nur gespeichert, wenn gesetzt; ältere Edits lesen sich als Keep des Nutzers) und geht wieder, sobald an der Spur kein von Hand eingeschaltetes Default, Original oder Enabled mehr steht (`FileEdits::release_flag_keeps`, nach jeder Änderung und nach „Apply to other files…“, das die Markierung mitkopiert). Das gilt auch, wenn eine andere Spur derselben Art den Default übernimmt: Die erste Spur ist dann wieder entfernt. Schaltet der Nutzer Keep selbst um, gehört es ihm, die Markierung entfällt. Die Prüfung „setzen die Regeln das ohnehin?“ entfällt für ein Flag, das die Spur behält, weil der Wert der entfernten Spur dort nichts sagt. Tests: `a_keep_from_a_flag_goes_with_the_flag` (`core/tests/library.rs`, auch über einen Neustart), `a_keep_for_a_flag_goes_with_the_flag` (`core/src/edits.rs`).
+- **Nachtrag 3 (2026-12-29, D224):** Eingeschaltete Flags einer entfernten Spur sind grau statt blau; Werte, Punkt „set by you“ und Klick bleiben.
 
 ## D98 – Eine Spur ist höchstens Forced, SDH oder Commentary (Wunsch des Nutzers)
 
@@ -3689,3 +3690,14 @@ Fund der Tiefenanalyse vom 2026-12-29: Remux, „Edit in place“, Hinzufügen, 
 - Zusätzlich ist der Text eines Toasts höchstens 15 rem hoch und scrollt darüber hinaus. Das deckt auch lange Texte ab, die keine solche Liste sind (Papierkorb, Staffelpakete).
 - Die Banner über dem Inhalt (`AppBanner`) sind unverändert.
 - **Tests:** `short-list.test.ts`, `toaster.test.tsx`.
+
+## D224 – Zustand nie nur über Farbe: Bulk-Matrix, Flags entfernter Spuren, native Kästchen
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29.
+
+- **Native Bedienelemente:** `color-scheme` fehlte, leere Kästchen leuchteten in den dunklen Fassungen weiß und fielen stärker auf als angehakte. Es steht jetzt am Grundblock (`light`) und an `.dark` (`dark`) und gilt damit für alle Schemata; `registry.test.ts` prüft es.
+- **Flags entfernter Spuren** (D97, Nachtrag 3): grau statt blau, sonst wirkten mehrere Untertitel zugleich als Default. Der Tooltip sagt „on in the file“ bzw. „on, set by you“.
+- **Bulk-Matrix:** „6/6“ stand bei behaltenen und entfernten Spuren gleich da. Entfernt trägt jetzt „×“, teilweise „−“, in einer Staffel mit mehreren Spuren je Folge „1/2“; „✓“ steht bei einem eingeschalteten Flag einer Staffel. Die Legende zeigt dieselben Zeichen.
+- **Tests:** `registry.test.ts`, `track-table-removed-flags.test.tsx`, `bulk-editor.test.tsx`.

@@ -1541,13 +1541,16 @@ function FlagCell({ flag, trackId, applicable, kept, decision, onSwitch }: FlagC
             "inline-flex h-4 w-4 shrink-0 items-center justify-center border disabled:opacity-50",
             choice ? "rounded-full" : "rounded-sm",
             FOCUS,
-            on && !choice && "border-primary bg-primary text-primary-foreground",
-            on && choice && "border-primary",
+            // Grey at a removed track: its flags say what the file has, nothing is written (D224).
+            on && !choice && (kept ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground bg-muted-foreground text-background"),
+            on && choice && (kept ? "border-primary" : "border-muted-foreground"),
             !on && "border-muted-foreground bg-background",
           )}
         >
           {on && !choice && <Check className="h-3 w-3" aria-hidden />}
-          {on && choice && <span className="h-2 w-2 rounded-full bg-primary" aria-hidden />}
+          {on && choice && (
+            <span className={cn("h-2 w-2 rounded-full", kept ? "bg-primary" : "bg-muted-foreground")} aria-hidden />
+          )}
         </button>
         {decision.manual && (
           <>
@@ -1568,11 +1571,11 @@ function FlagCell({ flag, trackId, applicable, kept, decision, onSwitch }: FlagC
  * for when the track is kept, and Forced, SDH or Commentary may place it in a slot, so it may be
  * kept by the rules; nothing keeps it by force.
  */
-function flagTitle(title: string, on: boolean, kept: boolean, decision: Decision_Serialize): string {
-  const state = `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`;
-  return kept
-    ? state
-    : `${state}. The track is removed: switching on Default or Original keeps it; Forced, SDH and Commentary let the rules place it again.`;
+export function flagTitle(title: string, on: boolean, kept: boolean, decision: Decision_Serialize): string {
+  const value = `${title}: ${on ? "on" : "off"}`;
+  if (kept) return `${value}${decision.reason ? ` – ${decision.reason}` : ""}`;
+  // The backend gives a removed track's flags as the file has them or the user set them (D97).
+  return `${value}${decision.manual ? ", set by you" : " in the file"}. The track is removed: switching on Default or Original keeps it; Forced, SDH and Commentary let the rules place it again.`;
 }
 
 /**
@@ -1594,7 +1597,9 @@ function FlagWord({ flag, trackId, kept, decision, onSwitch }: Omit<FlagCellProp
         "relative inline-flex h-6 w-full items-center justify-center rounded-md border px-1 text-2xs font-medium transition-colors disabled:opacity-50",
         FOCUS,
         on
-          ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/20"
+          ? kept
+            ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/20"
+            : "border-muted-foreground text-foreground hover:bg-accent"
           : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
       )}
     >

@@ -18,6 +18,9 @@
    Default scheme. `:where(:root)` has no specificity, so `.theme-<id>` on <html> wins whatever the load order;
    `.theme-default` lets a preview show the default inside another scheme (src/themes/index.ts). */
 :where(:root), .theme-default {
+  /* What the browser draws itself follows the theme (D224): checkboxes, lists of a select, scrollbars. Without
+     it empty checkboxes shone white in the dark versions. */
+  color-scheme: light;
   --background: 0 0% 100%;
   --foreground: 222.2 84% 4.9%;
   --card: 0 0% 100%;
@@ -72,6 +75,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: 220 6% 9%;
   --foreground: 220 10% 95%;
   --card: 220 6% 12%;

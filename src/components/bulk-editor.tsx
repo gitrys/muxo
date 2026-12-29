@@ -213,10 +213,10 @@ export function BulkEditor({
         {layout === "matrix" && (
           <span className="flex flex-wrap items-center gap-3">
             <LegendSwatch className={STATE_CLASS.kept} label="kept" />
-            <LegendSwatch className={STATE_CLASS.removed} label="removed" />
-            <LegendSwatch className={STATE_CLASS.partly} label="partly" />
+            <LegendSwatch className={STATE_CLASS.removed} mark={REMOVED_MARK} label="removed" />
+            <LegendSwatch className={STATE_CLASS.partly} mark={season ? "1/2" : PARTLY_MARK} label="partly" />
             <LegendSwatch className="border-dashed" label={season ? "not in this episode" : "in no episode"} />
-            {open.size > 0 && <LegendSwatch className={FLAG_STATE_CLASS.on} label="flag on" />}
+            {open.size > 0 && <LegendSwatch className={FLAG_STATE_CLASS.on} mark={season ? ON_MARK : undefined} label="flag on" />}
             <span className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
               set by you
@@ -323,10 +323,21 @@ export function BulkEditor({
   );
 }
 
-function LegendSwatch({ className, label }: { className: string; label: string }) {
+// What a cell shows besides its colour, so the state never hangs on the colour alone (style guide 1, D224).
+const REMOVED_MARK = "×";
+const PARTLY_MARK = "−";
+const ON_MARK = "✓";
+
+/** `mark`: what the cells of this state show, too. */
+function LegendSwatch({ className, label, mark }: { className: string; label: string; mark?: string }) {
   return (
     <span className="flex items-center gap-1.5">
-      <span className={cn("h-3.5 w-3.5 rounded-sm border", className)} aria-hidden />
+      <span
+        className={cn("inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-sm border px-px text-2xs leading-none", className)}
+        aria-hidden
+      >
+        {mark}
+      </span>
       {label}
     </span>
   );
@@ -359,8 +370,8 @@ function flagState(on: number, places: number): FlagState {
   return on === 0 ? "off" : "partly";
 }
 
-// Filled in the accent colour, so it does not read as kept or removed; the colour alone says on or
-// off, as in the Keep row.
+// Filled in the accent colour, so it does not read as kept or removed; the mark or count in the
+// cell says the same without the colour (D224).
 const FLAG_STATE_CLASS: Record<FlagState, string> = {
   on: `border-primary bg-primary/15 text-primary ${HOVER}`,
   off: `border-border text-muted-foreground ${HOVER}`,
@@ -574,7 +585,6 @@ function MatrixCell({
   const label = row.fixed
     ? `${title} in ${where}: ${now}`
     : `${title} in ${where}: ${now}. Click to ${state === "removed" ? "keep" : "remove"} it there`;
-  const text = season ? (cell.tracks > 1 ? String(cell.tracks) : state === "removed" ? "×" : "") : `${cell.episodes}/${cell.size}`;
   return (
     <button
       type="button"
@@ -589,12 +599,25 @@ function MatrixCell({
         row.fixed ? "cursor-default opacity-50" : HOVER,
       )}
     >
-      {text}
+      {matrixCellText(cell, season)}
       {cell.manual && (
         <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
       )}
     </button>
   );
+}
+
+/**
+ * What a cell shows (D224): in a season the number of tracks if there are several, in a series how
+ * many episodes have the track; with "×" when removed. A mark tells a partly kept one, in a season
+ * "1/2" kept, so no state hangs on the colour alone.
+ */
+export function matrixCellText(cell: Pick<BulkCell, "tracks" | "kept" | "episodes" | "size">, season: boolean): string {
+  const state = keepState(cell.kept, cell.tracks);
+  if (season && state === "partly") return `${cell.kept}/${cell.tracks}`;
+  const count = !season ? `${cell.episodes}/${cell.size}` : cell.tracks > 1 ? String(cell.tracks) : "";
+  if (state === "kept") return count;
+  return `${state === "removed" ? REMOVED_MARK : PARTLY_MARK}${season || count === "" ? "" : " "}${count}`;
 }
 
 /**
@@ -773,7 +796,9 @@ function FlagMatrixCell({
   const now = state === "partly" ? `on in ${cell.on} of ${cell.places}` : state;
   const shown = cell.manual ? `${now} (set by you)` : now;
   const label = `${title} in ${column.title}: ${shown}. Click to switch it ${state === "on" ? "off" : "on"} there`;
-  const text = season ? "" : `${cell.on}/${cell.places}`;
+  const text = season
+    ? { on: ON_MARK, off: "", partly: PARTLY_MARK }[state]
+    : `${cell.on}/${cell.places}`;
   return (
     <button
       type="button"

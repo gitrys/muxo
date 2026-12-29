@@ -10,7 +10,7 @@ import type {
   Track_Serialize,
 } from "@/bindings";
 import { findGroup, type ShownGroup } from "@/lib/group-view";
-import { BulkEditor } from "./bulk-editor";
+import { BulkEditor, matrixCellText } from "./bulk-editor";
 
 /** One track of an analysed episode, with what its proposal says. */
 type Spec = {
@@ -455,5 +455,20 @@ describe("BulkEditor: “Add as track without HI” for every episode (D164)", (
     // `false` would mean a menu of the app took the right-click and kept the browser's shut.
     expect(fireEvent.contextMenu(input)).toBe(true);
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("the text of a matrix cell (D224)", () => {
+  const cell = (tracks: number, kept: number) => ({ tracks, kept, episodes: 6, size: 6 });
+
+  it("tells kept, removed and partly apart without the colour, in a series", () => {
+    expect(matrixCellText(cell(6, 6), false)).toBe("6/6");
+    expect(matrixCellText(cell(6, 0), false)).toBe("× 6/6");
+    expect(matrixCellText(cell(6, 2), false)).toBe("− 6/6");
+  });
+
+  it("and in a season, also with several tracks in an episode", () => {
+    expect([matrixCellText(cell(1, 1), true), matrixCellText(cell(1, 0), true)]).toEqual(["", "×"]);
+    expect([cell(2, 2), cell(2, 0), cell(2, 1)].map((c) => matrixCellText(c, true))).toEqual(["2", "×2", "1/2"]);
   });
 });

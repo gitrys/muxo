@@ -76,6 +76,17 @@ describe("colour scheme registry", () => {
     expect(missing(block(indexCss, ".dark"))).toEqual([]);
   });
 
+  /** One place for every scheme: `dark` stays on <html> beside `theme-<id>` (D224). */
+  it("draws native checkboxes, selects and scrollbars dark in the dark versions, whatever the scheme", () => {
+    const rule = (selector: string) => {
+      const start = indexCss.indexOf(`${selector} {`);
+      return indexCss.slice(start, indexCss.indexOf("}", start));
+    };
+    expect(rule(DEFAULT_LIGHT)).toContain("color-scheme: light;");
+    expect(rule("\n.dark")).toContain("color-scheme: dark;");
+    for (const id of listed) expect(schemeCss(id), id).not.toContain("color-scheme");
+  });
+
   it("the default scheme sets every form token in its light block, none in its dark block", () => {
     expect(formTokensIn(block(indexCss, DEFAULT_LIGHT)).sort()).toEqual([...FORM_TOKENS].sort());
     expect(formTokensIn(block(indexCss, ".dark"))).toEqual([]);
