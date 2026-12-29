@@ -23,6 +23,9 @@ const NETWORK_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_ANSWER_BYTES: u64 = 2 * 1024 * 1024;
 /// How many results of a search are compared with the title.
 const COMPARED_RESULTS: usize = 10;
+/// How far the year in a file's name may be from TMDB's: a festival and the cinemas, or two
+/// countries, often lie a year apart.
+const YEAR_SLACK: u32 = 1;
 /// From this similarity on, a result counts as a sure match (as in the old app).
 const SURE_SIMILARITY: f64 = 0.8;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -464,7 +467,7 @@ impl Tmdb {
         year: Option<u32>,
     ) -> Result<Option<TmdbMatch>, AppError> {
         let results = self.fetch_results(key, kind, title, year)?;
-        Ok(best_match(kind, title, &results))
+        Ok(best_match(kind, title, year, &results))
     }
 
     /// Films and series for `title` (and `year`, else without), for the user to choose from
@@ -780,7 +783,18 @@ struct SearchResult {
 /// Of equally similar titles the first in TMDB's order wins (its most relevant, as in the old
 /// app). When one of them has another original language (a Korean "The Intern" of the same
 /// year), the match is marked uncertain: the first is likely, but only the user can tell.
-fn best_match(kind: TmdbType, title: &str, results: &[SearchResult]) -> Option<TmdbMatch> {
+///
+/// `year` is the one in the file's name: of equally similar titles one of that year wins, and a
+/// match of another year is uncertain, however alike the title (D243).
+fn best_match(
+    kind: TmdbType,
+    title: &str,
+    year: Option<u32>,
+    results: &[SearchResult],
+) -> Option<TmdbMatch> {
+    let fits_year = |r: &SearchResult| {
+        year.is_none_or(|asked| year_of(r).is_some_and(|y| y.abs_diff(asked) <= YEAR_SLACK))
+    };
     let compared = &results[..results.len().min(COMPARED_RESULTS)];
     let scored: Vec<(f64, &SearchResult)> = compared
         .iter()
@@ -791,18 +805,22 @@ fn best_match(kind: TmdbType, title: &str, results: &[SearchResult]) -> Option<T
         .collect();
     let mut best: Option<(f64, &SearchResult)> = None;
     for &(score, result) in &scored {
-        // Only a higher score replaces the best: a tie keeps the earlier result.
-        if best.is_none_or(|(best_score, _)| score > best_score) {
+        // Only a higher score replaces the best, or the right year at the same score: any other tie
+        // keeps the earlier result.
+        if best.is_none_or(|(best_score, best_result)| {
+            score > best_score
+                || (score == best_score && fits_year(result) && !fits_year(best_result))
+        }) {
             best = Some((score, result));
         }
     }
     let (chosen, uncertain) = match best {
         Some((score, result)) if score >= SURE_SIMILARITY => {
             let language = language_of(result);
-            let tied_other_language = scored
-                .iter()
-                .any(|&(other, r)| other == score && language_of(r) != language);
-            (result, tied_other_language)
+            let tied_other_language = scored.iter().any(|&(other, r)| {
+                other == score && language_of(r) != language && fits_year(r) == fits_year(result)
+            });
+            (result, tied_other_language || !fits_year(result))
         }
         _ => (results.first()?, true),
     };
@@ -813,12 +831,17 @@ fn language_of(result: &SearchResult) -> Option<LanguageTag> {
     result.original_language.as_deref().and_then(tmdb_language)
 }
 
-/// A search result or a details answer as a match.
-fn to_match(kind: TmdbType, result: &SearchResult, uncertain: bool) -> TmdbMatch {
+/// The year it came out, if TMDB knows it.
+fn year_of(result: &SearchResult) -> Option<u32> {
     let date = result
         .release_date
         .as_deref()
-        .or(result.first_air_date.as_deref());
+        .or(result.first_air_date.as_deref())?;
+    date.get(..4)?.parse().ok()
+}
+
+/// A search result or a details answer as a match.
+fn to_match(kind: TmdbType, result: &SearchResult, uncertain: bool) -> TmdbMatch {
     TmdbMatch {
         id: result.id,
         kind,
@@ -827,7 +850,7 @@ fn to_match(kind: TmdbType, result: &SearchResult, uncertain: bool) -> TmdbMatch
             .clone()
             .or_else(|| result.name.clone())
             .unwrap_or_default(),
-        year: date.and_then(|d| d.get(..4)).and_then(|y| y.parse().ok()),
+        year: year_of(result),
         original_language: language_of(result),
         uncertain,
         original_title: result
@@ -1027,6 +1050,35 @@ mod tests {
         assert_eq!(similarity("Inception", "inception"), 1.0);
         assert!((similarity("Matrix", "The Matrix") - 0.6).abs() < 1e-9);
         assert!(similarity("Inception", "Interstellar") < SURE_SIMILARITY);
+    }
+
+    fn film(id: u32, title: &str, date: &str) -> serde_json::Value {
+        serde_json::json!({ "id": id, "title": title, "release_date": date, "original_language": "en" })
+    }
+
+    fn best(year: Option<u32>, films: &[serde_json::Value]) -> (u32, bool) {
+        let results: Vec<SearchResult> = films
+            .iter()
+            .map(|f| serde_json::from_value(f.clone()).unwrap())
+            .collect();
+        let found = best_match(TmdbType::Movie, "Crash", year, &results).unwrap();
+        (found.id, found.uncertain)
+    }
+
+    /// D243: "Crash (1996)" took the film of 2004 as a sure match.
+    #[test]
+    fn a_film_of_another_year_is_no_sure_match() {
+        let (new, old) = (
+            film(1, "Crash", "2004-09-10"),
+            film(2, "Crash", "1996-07-17"),
+        );
+        assert_eq!(best(Some(1996), &[new.clone(), old.clone()]), (2, false));
+        assert_eq!(best(Some(1996), std::slice::from_ref(&new)), (1, true));
+        // A year apart is the same film (festival and cinemas); no year in the name says nothing.
+        assert_eq!(best(Some(2005), &[new.clone(), old.clone()]), (1, false));
+        assert_eq!(best(None, &[new, old]), (1, false));
+        // Without a date TMDB cannot confirm the year.
+        assert_eq!(best(Some(1996), &[film(3, "Crash", "")]), (3, true));
     }
 
     #[test]

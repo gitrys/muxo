@@ -3904,3 +3904,14 @@ Fund der Tiefenanalyse vom 2026-12-29: Wer Staffel 2 suchte, bekam Dateien der e
 - **Bleibt es offen,** etwa bei „The Final Season“, zeigt Muxo keine Dateien, sondern alle gefundenen Titel zur Wahl. Bei einem gewählten Titel gilt die gesuchte Staffel.
 - **Folge:** Behaltene Suchen aus der Zeit davor zählen nicht mehr.
 - **Tests:** `core/tests/jimaku.rs`, `jimaku/mod.rs`, `online-subtitles-source.test.tsx`. Gegen den echten Dienst weiter ungeprüft (D195).
+
+## D243 – TMDB: ein Film aus einem anderen Jahr ist kein sicherer Treffer
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Findet TMDB zu Titel und Jahr nichts, sucht Muxo ohne Jahr. Ein gleichnamiger Film aus einem ganz anderen Jahr galt dann als sicher und bestimmte die Originalsprache.
+
+- **Regel** (`best_match`): Liegt das Jahr mehr als eins neben dem aus dem Dateinamen oder kennt TMDB keines, ist der Treffer „uncertain match“. Von gleich ähnlichen Titeln gewinnt der mit passendem Jahr.
+- **Ein Jahr Abstand** zählt als passend, denn Festival und Kinostart liegen oft in zwei Jahren.
+- **Bestehende Antworten** bleiben, bis man „Look up again“ wählt. Sie zu löschen hieße, alle Titel neu abzufragen.
+- **Tests:** `tmdb.rs`.
