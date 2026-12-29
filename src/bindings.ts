@@ -2820,7 +2820,10 @@ export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deseri
 
 export type LibrarySnapshot_Deserialize = {
 	files: LibraryFile_Deserialize[],
-	/**  Set when the list could not be saved; it then only lives until the app closes. */
+	/**
+	 *  Set when changes are not saved, so they only live until the app closes, or when something
+	 *  stored could not be read at the start.
+	 */
 	warning?: string | null,
 	/**  Set when the saved rules could not be read; the defaults apply until rules are saved. */
 	rulesNotice?: string | null,
@@ -2836,7 +2839,10 @@ export type LibrarySnapshot_Deserialize = {
 
 export type LibrarySnapshot_Serialize = {
 	files: LibraryFile_Serialize[],
-	/**  Set when the list could not be saved; it then only lives until the app closes. */
+	/**
+	 *  Set when changes are not saved, so they only live until the app closes, or when something
+	 *  stored could not be read at the start.
+	 */
 	warning: string | null,
 	/**  Set when the saved rules could not be read; the defaults apply until rules are saved. */
 	rulesNotice: string | null,

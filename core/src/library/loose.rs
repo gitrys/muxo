@@ -142,7 +142,7 @@ impl Library {
                 continue;
             };
             let added_at = now_ms();
-            self.save(|t| {
+            self.save(move |t| {
                 let position: i64 = t.query_row(
                     "SELECT COALESCE(MAX(position), -1) + 1 FROM loose_subtitles",
                     [],
@@ -168,7 +168,8 @@ impl Library {
             .position(|l| l.subtitle.original == path)
             .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the list.")))?;
         let removed = self.loose.remove(index);
-        self.save(|t| {
+        let path = path.to_owned();
+        self.save(move |t| {
             t.execute(
                 "DELETE FROM loose_subtitles WHERE original = ?1",
                 params![path],
@@ -222,7 +223,8 @@ impl Library {
             return;
         };
         let saved_to = loose.saved_to.clone();
-        self.save(|t| {
+        let path = path.to_owned();
+        self.save(move |t| {
             t.execute(
                 "UPDATE loose_subtitles SET subtitle = ?2, saved_to = ?3 WHERE original = ?1",
                 params![path, json, saved_to],

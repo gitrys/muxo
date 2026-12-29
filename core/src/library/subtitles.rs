@@ -160,7 +160,8 @@ impl Library {
             .then(|| serde_json::to_string(&file.external).ok())
             .flatten();
         let edits = file.edits.to_json();
-        self.save(|t| {
+        let path = path.to_owned();
+        self.save(move |t| {
             t.execute(
                 "UPDATE library_files SET external_subtitles = ?2, edits = ?3, remuxed = NULL
                  WHERE path = ?1",

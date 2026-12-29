@@ -524,6 +524,80 @@ fn a_failed_save_is_reported_and_the_list_still_works() {
     assert!(warning.contains("could not be saved"), "{warning}");
 }
 
+/// While set, every write to the database fails, as with a full or read-only disk.
+fn refuse_writes(db: &Db, on: bool) {
+    db.read(|c| c.pragma_update(None, "query_only", on))
+        .unwrap();
+}
+
+/// D232: the next save that works stores what failed before, all of it and in its order.
+#[test]
+fn what_could_not_be_saved_is_saved_with_the_next_change() {
+    let dir = TempDir::new("library-save-again");
+    let files = media(&dir.0);
+    let german = LanguageTag::parse("de").unwrap();
+    let french = LanguageTag::parse("fr").unwrap();
+    let db = open(&dir.0);
+    let (mut library, _) = Library::load(Arc::clone(&db)).unwrap();
+    library.add_pending(files[..2].to_vec());
+
+    refuse_writes(&db, true);
+    library.add_pending(vec![files[2].clone()]);
+    library
+        .set_original_language(&[key(&files[2])], Some(german))
+        .unwrap();
+    library
+        .set_original_language(&[key(&files[2])], Some(french.clone()))
+        .unwrap();
+    library.remove(&[key(&files[0])]);
+    let warning = library.snapshot().warning.expect("the failure is shown");
+    assert!(warning.contains("could not be saved"), "{warning}");
+
+    refuse_writes(&db, false);
+    // An unrelated change; nothing is left unsaved after it.
+    library
+        .set_original_language(&[key(&files[1])], Some(french.clone()))
+        .unwrap();
+    assert_eq!(library.snapshot().warning, None);
+    let before = library.snapshot().files;
+    drop(library);
+
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    let after = library.snapshot().files;
+    let paths = |files: &[LibraryFile]| files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+    assert_eq!(paths(&after), [key(&files[1]), key(&files[2])]);
+    assert_eq!(paths(&after), paths(&before));
+    assert!(
+        after
+            .iter()
+            .all(|f| f.original_language.as_ref() == Some(&french))
+    );
+}
+
+/// D232: a write the database refuses for what it says is named and does not hold up the others.
+#[test]
+fn a_change_the_database_refuses_does_not_block_the_next() {
+    let dir = TempDir::new("library-save-refused");
+    let files = media(&dir.0);
+    let db = open(&dir.0);
+    let (mut library, _) = Library::load(Arc::clone(&db)).unwrap();
+    db.write(|t| {
+        t.execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON library_files WHEN NEW.name = 'a.mkv'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+    })
+    .unwrap();
+    library.add_pending(vec![files[0].clone()]);
+    library.add_pending(vec![files[1].clone()]);
+    let warning = library.snapshot().warning.expect("the loss stays named");
+    assert!(warning.contains("could not be saved"), "{warning}");
+    drop(library);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(library.snapshot().files.len(), 1);
+    assert_eq!(library.snapshot().files[0].path, key(&files[1]));
+}
+
 #[test]
 fn without_a_database_the_list_works_in_memory() {
     let dir = TempDir::new("library-memory");
@@ -934,13 +1008,23 @@ fn unreadable_stored_changes_are_dropped_and_reported() {
         )
     })
     .unwrap();
-    let (library, _) = Library::load(db).unwrap();
+    let (mut library, _) = Library::load(Arc::clone(&db)).unwrap();
     assert_eq!(edit_count(&library, &files[0]), 0);
     let warning = library.snapshot().warning.unwrap();
     assert!(
         warning.contains("could not be read") && warning.contains("a.mkv"),
         "{warning}"
     );
+    // It stays through saves that work or fail (D232): the user closes it.
+    library.add_pending(vec![files[1].clone()]);
+    assert_eq!(library.snapshot().warning.as_ref(), Some(&warning));
+    refuse_writes(&db, true);
+    library.remove(&[key(&files[1])]);
+    let both = library.snapshot().warning.unwrap();
+    assert!(both.starts_with(&warning) && both.contains("could not be saved"));
+    refuse_writes(&db, false);
+    library.add_pending(vec![files[2].clone()]);
+    assert_eq!(library.snapshot().warning.as_ref(), Some(&warning));
 }
 
 /// D97 addendum: Default, Original or Enabled switched on at a removed track keep it, in one step

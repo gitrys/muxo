@@ -4,12 +4,14 @@
 //! Kept in memory and written through to the `library_files` table (D17), so the list and the
 //! analysis results survive a restart. Without a database (D16) it works in memory only.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -366,7 +368,8 @@ pub struct Remuxed {
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySnapshot {
     pub files: Vec<LibraryFile>,
-    /// Set when the list could not be saved; it then only lives until the app closes.
+    /// Set when changes are not saved, so they only live until the app closes, or when something
+    /// stored could not be read at the start.
     pub warning: Option<String>,
     /// Set when the saved rules could not be read; the defaults apply until rules are saved.
     pub rules_notice: Option<String>,
@@ -443,8 +446,13 @@ pub struct Library {
     /// TMDB's answers for whole series, by series key (D29).
     series_tmdb: HashMap<String, TmdbFound>,
     db: Option<Arc<Db>>,
-    /// Last failure to save; shown in every snapshot until a later save succeeds.
-    warning: Option<String>,
+    /// What was lost on loading, or that the list is not saved at all; shown until the user closes
+    /// it, a save does not take it back (D232).
+    lasting_warning: Option<String>,
+    /// The last failure to save; shown until every change is stored.
+    save_warning: Option<String>,
+    /// The changes that failure left unsaved.
+    unsaved: UnsavedWrites,
     /// The rules proposals are made with (D26); shared so a change can borrow them while it
     /// changes a file.
     rules: Arc<RuleSet>,
@@ -488,7 +496,7 @@ impl Library {
     /// A list that is not saved because the saved one could not be opened; every snapshot says so.
     pub fn unsaved(reason: &AppError) -> Library {
         Library {
-            warning: Some(format!(
+            lasting_warning: Some(format!(
                 "The file list is not saved and is lost when Muxo closes: {reason}"
             )),
             ..Library::default()
@@ -546,7 +554,10 @@ impl Library {
                     ..file.clone()
                 })
                 .collect(),
-            warning: self.warning.clone(),
+            warning: match &self.save_warning {
+                Some(warning) => Some(joined(self.lasting_warning.as_deref(), warning)),
+                None => self.lasting_warning.clone(),
+            },
             rules_notice: self.rules_notice.clone(),
             new_unnamed: self.new_unnamed.clone(),
             history: self.history.state(),
@@ -717,7 +728,7 @@ impl Library {
             added.to_analyze.push(path);
         }
 
-        self.save(|t| {
+        self.save(move |t| {
             let next: i64 = t.query_row(
                 "SELECT COALESCE(MAX(position), -1) + 1 FROM library_files",
                 [],
@@ -813,7 +824,7 @@ impl Library {
         }
         let status = file.status.key();
         let edits = file.edits.to_json();
-        self.save(|t| {
+        self.save(move |t| {
             t.execute(
                 "UPDATE library_files SET status = ?2, tracks = ?3, error = ?4, file_size = ?5,
                  file_modified = ?6, edits = ?7,
@@ -932,7 +943,7 @@ impl Library {
             }
         }
         if !changed.is_empty() {
-            self.save(|t| {
+            self.save(move |t| {
                 for (path, status) in &changed {
                     t.execute(RESET_STATUS, params![path, status])?;
                 }
@@ -948,8 +959,9 @@ impl Library {
         self.files.retain(|f| !paths.contains(&f.path));
         self.gone.retain(|path, _| !paths.contains(path));
         let removed = before - self.files.len();
-        self.save(|t| {
-            for path in paths {
+        let paths = paths.to_vec();
+        self.save(move |t| {
+            for path in &paths {
                 t.execute("DELETE FROM library_files WHERE path = ?1", [path])?;
             }
             Ok(())
@@ -957,21 +969,81 @@ impl Library {
         removed
     }
 
-    /// Runs a write against the database, if there is one. A failure keeps the change in memory
-    /// and is shown as the snapshot's warning; the next successful save clears it.
-    fn save<T>(&mut self, write: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>) {
+    /// Runs a write against the database, if there is one. A failure keeps the change in memory and
+    /// the write for the next save, which runs all of them again in their order (D232); until they
+    /// are stored, the snapshot's warning says so.
+    fn save<T>(
+        &mut self,
+        write: impl Fn(&rusqlite::Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
+    ) {
         let Some(db) = &self.db else {
             return;
         };
-        match db.write(write) {
-            Ok(_) => self.warning = None,
-            // (An unsaved list has no database, so it never gets here and keeps its warning.)
-            Err(e) => {
-                self.warning = Some(format!(
-                    "The file list could not be saved and is lost when Muxo closes: {e}"
-                ))
+        self.unsaved.push(Box::new(move |t| write(t).map(drop)));
+        loop {
+            // A write the database refuses for what it says would hold up all later ones.
+            let refused = Cell::new(None);
+            let result = db.write(|t| {
+                for (index, write) in self.unsaved.0.iter().enumerate() {
+                    if let Err(e) = write(t) {
+                        if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) {
+                            refused.set(Some(index));
+                        }
+                        return Err(e);
+                    }
+                }
+                Ok(())
+            });
+            match (result, refused.get()) {
+                (Ok(()), _) => {
+                    self.unsaved.0.clear();
+                    self.save_warning = None;
+                }
+                (Err(e), Some(index)) => {
+                    log::error!("A change to the file list was refused by the database: {e}");
+                    self.lasting_warning = Some(joined(
+                        self.lasting_warning.as_deref(),
+                        &format!("A change to the file list could not be saved: {e}"),
+                    ));
+                    drop(self.unsaved.0.remove(index));
+                    continue;
+                }
+                (Err(e), None) => {
+                    self.save_warning = Some(format!(
+                        "The file list could not be saved. Muxo tries again with the next change; \
+                         until then the changes are lost when it closes: {e}"
+                    ));
+                }
             }
+            return;
         }
+    }
+}
+
+type Write = Box<dyn Fn(&rusqlite::Transaction<'_>) -> rusqlite::Result<()> + Send>;
+
+/// The writes that are not in the database yet, oldest first (D232).
+#[derive(Default)]
+struct UnsavedWrites(Vec<Write>);
+
+impl UnsavedWrites {
+    fn push(&mut self, write: Write) {
+        self.0.push(write);
+    }
+}
+
+impl fmt::Debug for UnsavedWrites {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "UnsavedWrites({})", self.0.len())
+    }
+}
+
+/// Two messages as one, each once.
+fn joined(first: Option<&str>, second: &str) -> String {
+    match first {
+        Some(first) if first.contains(second) => first.to_owned(),
+        Some(first) => format!("{first} {second}"),
+        None => second.to_owned(),
     }
 }
 

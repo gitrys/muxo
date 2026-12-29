@@ -39,7 +39,8 @@ impl Library {
         };
         let json = serde_json::to_string(&remuxed).ok();
         file.remuxed = Some(remuxed);
-        self.save(|t| {
+        let path = path.to_owned();
+        self.save(move |t| {
             t.execute(
                 "UPDATE library_files SET remuxed = ?2 WHERE path = ?1",
                 params![path, json],

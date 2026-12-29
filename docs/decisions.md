@@ -3787,3 +3787,15 @@ Fund der Tiefenanalyse vom 2026-12-29: Eine Sicherung ließ sich nur einspielen,
 - **Nichts geht verloren:** Die alte Datenbank bleibt als `muxo.db.damaged` im Datenordner, samt übrig gebliebenem Journal. `muxo.db.bak` bleibt, wie es war. Kopien hinzugefügter Untertitel, die in der Liste aus der Sicherung fehlen, löscht dieser Start nicht als verwaist (D96), sondern verschiebt sie nach `subtitles-before-restore`.
 - **Hinweis:** Der Dialog „Database restored“ nennt beides und erscheint dann auch, wenn nichts einzurichten ist.
 - **Tests:** `core/tests/backup.rs` (ganz, halb und nur in der Dateiliste beschädigt, neuere Version, gesperrt, beschädigte Sicherung), `core/tests/external.rs` (`copies_of_a_lost_file_list_are_set_aside`), `restore-notice-dialog.test.tsx`. Der Start der App damit steht in `docs/e2e-pending.md`.
+
+## D232 – Nicht gespeicherte Änderungen holt die nächste Speicherung nach
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Scheiterte das Speichern der Dateiliste und klappte das nächste, verschwand die Warnung, die erste Änderung fehlte aber nach dem Neustart. Auch die Hinweise vom Laden („… could not be read“) verschwanden mit der nächsten Speicherung.
+
+- **Nachholen** (`Library::save`): Was nicht gespeichert werden konnte, bleibt im Speicher. Die nächste Änderung schreibt alles in der alten Reihenfolge in einer Transaktion. Erst dann geht die Warnung. Muxo versucht es nicht von selbst erneut, und beim Schließen ist verloren, was noch fehlt; das sagt die Warnung.
+- **Lehnt die Datenbank eine Änderung wegen ihres Inhalts ab** (Constraint), würde sie alle späteren aufhalten. Sie wird verworfen, und die Warnung nennt das bis zum Neustart.
+- **Hinweise vom Laden** bleiben, bis der Nutzer sie schließt (D208).
+- **Nicht betroffen:** Regeln und Einstellungen; sie melden den Fehler sofort und ändern dann nichts.
+- **Tests:** `core/tests/library.rs` (`what_could_not_be_saved_is_saved_with_the_next_change`, `a_change_the_database_refuses_does_not_block_the_next`, `unreadable_stored_changes_are_dropped_and_reported`).

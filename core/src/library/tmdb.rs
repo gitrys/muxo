@@ -33,7 +33,8 @@ impl Library {
                 };
                 file.tmdb = Some(found);
                 file.refresh_proposal(&self.rules);
-                self.save(|t| {
+                let path = path.clone();
+                self.save(move |t| {
                     t.execute(
                         "UPDATE library_files SET tmdb = ?2 WHERE path = ?1",
                         params![path, json],
@@ -51,7 +52,8 @@ impl Library {
                         listed = true;
                     }
                 }
-                self.save(|t| {
+                let key = key.clone();
+                self.save(move |t| {
                     t.execute(
                         "INSERT INTO series_tmdb (series_key, result) VALUES (?1, ?2)
                          ON CONFLICT(series_key) DO UPDATE SET result = excluded.result",
@@ -131,10 +133,11 @@ impl Library {
                     file.tmdb = None;
                     file.refresh_proposal(&self.rules);
                 }
-                self.save(|t| {
+                let path = path.clone();
+                self.save(move |t| {
                     t.execute(
                         "UPDATE library_files SET tmdb = NULL WHERE path = ?1",
-                        [path],
+                        [&path],
                     )
                 });
             }
@@ -146,7 +149,10 @@ impl Library {
                         file.refresh_proposal(&self.rules);
                     }
                 }
-                self.save(|t| t.execute("DELETE FROM series_tmdb WHERE series_key = ?1", [key]));
+                let key = key.clone();
+                self.save(move |t| {
+                    t.execute("DELETE FROM series_tmdb WHERE series_key = ?1", [&key])
+                });
             }
         }
     }

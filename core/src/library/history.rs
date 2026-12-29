@@ -281,7 +281,7 @@ impl Library {
             paths.extend(self.apply_series_language(key, language.clone()));
         }
         if !saved.is_empty() {
-            self.save(|t| {
+            self.save(move |t| {
                 for (path, edits, language) in &saved {
                     t.execute(
                         "UPDATE library_files SET edits = ?2, original_language = ?3, remuxed = NULL

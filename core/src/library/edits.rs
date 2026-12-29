@@ -89,8 +89,9 @@ impl Library {
             .iter()
             .filter_map(|path| self.refresh_edited(path).map(|edits| (path.clone(), edits)))
             .collect();
+        let count = saved.len();
         if !saved.is_empty() {
-            self.save(|t| {
+            self.save(move |t| {
                 for (path, edits) in &saved {
                     t.execute(
                         "UPDATE library_files SET edits = ?2, remuxed = NULL WHERE path = ?1",
@@ -103,7 +104,7 @@ impl Library {
         self.record(before);
         skipped.extend(locked);
         Ok(EditsApplied {
-            applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
+            applied: u32::try_from(count).unwrap_or(u32::MAX),
             skipped,
         })
     }
@@ -247,8 +248,9 @@ impl Library {
             file.refresh_proposal(&rules);
             saved.push(file.path.clone());
         }
+        let count = saved.len();
         if !saved.is_empty() {
-            self.save(|t| {
+            self.save(move |t| {
                 for path in &saved {
                     t.execute(
                         "UPDATE library_files SET edits = NULL, remuxed = NULL WHERE path = ?1",
@@ -260,7 +262,7 @@ impl Library {
         }
         self.record(before);
         Ok(EditsApplied {
-            applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
+            applied: u32::try_from(count).unwrap_or(u32::MAX),
             skipped: locked,
         })
     }
@@ -271,7 +273,8 @@ impl Library {
         let Some(edits) = self.refresh_edited(path) else {
             return;
         };
-        self.save(|t| {
+        let path = path.to_owned();
+        self.save(move |t| {
             t.execute(
                 "UPDATE library_files SET edits = ?2, remuxed = NULL WHERE path = ?1",
                 params![path, edits],
@@ -426,8 +429,9 @@ impl Library {
                 Err(reason) => skipped.push(skip(reason)),
             }
         }
+        let count = saved.len();
         if !saved.is_empty() {
-            self.save(|t| {
+            self.save(move |t| {
                 for (path, edits) in &saved {
                     t.execute(
                         "UPDATE library_files SET edits = ?2, remuxed = NULL WHERE path = ?1",
@@ -441,16 +445,16 @@ impl Library {
         let label = format!(
             "Apply {changes} {} to {}",
             if changes == 1 { "change" } else { "changes" },
-            if saved.len() == 1 {
+            if count == 1 {
                 "1 file".to_owned()
             } else {
-                format!("{} files", saved.len())
+                format!("{count} files")
             },
         );
         self.record(before.with_label(label));
         skipped.extend(locked);
         Ok(EditsApplied {
-            applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
+            applied: u32::try_from(count).unwrap_or(u32::MAX),
             skipped,
         })
     }

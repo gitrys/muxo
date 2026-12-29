@@ -55,9 +55,10 @@ impl Library {
             file.refresh_proposal(&self.rules);
             changed.push(file.path.clone());
         }
-        let code = language.as_ref().map(LanguageTag::as_str);
+        let code = language.as_ref().map(|l| l.as_str().to_owned());
+        let count = changed.len();
         if !changed.is_empty() {
-            self.save(|t| {
+            self.save(move |t| {
                 for path in &changed {
                     t.execute(
                         "UPDATE library_files SET original_language = ?2, remuxed = NULL
@@ -69,7 +70,7 @@ impl Library {
             });
         }
         self.record(before);
-        Ok(changed.len())
+        Ok(count)
     }
 
     /// Sets (`Some`) or clears (`None`) the original language of a whole series (by series key).
@@ -130,21 +131,23 @@ impl Library {
                 episodes.push(file.path.clone());
             }
         }
-        let code = language.as_ref().map(LanguageTag::as_str);
-        self.save(|t| {
-            for path in &episodes {
+        let code = language.as_ref().map(|l| l.as_str().to_owned());
+        let key = key.to_owned();
+        let changed = episodes.clone();
+        self.save(move |t| {
+            for path in &changed {
                 t.execute(
                     "UPDATE library_files SET remuxed = NULL WHERE path = ?1",
                     [path],
                 )?;
             }
-            match code {
+            match &code {
                 Some(code) => t.execute(
                     "INSERT INTO series_languages (series_key, language) VALUES (?1, ?2)
                      ON CONFLICT(series_key) DO UPDATE SET language = excluded.language",
                     params![key, code],
                 )?,
-                None => t.execute("DELETE FROM series_languages WHERE series_key = ?1", [key])?,
+                None => t.execute("DELETE FROM series_languages WHERE series_key = ?1", [&key])?,
             };
             Ok(())
         });
