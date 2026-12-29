@@ -3882,3 +3882,13 @@ Fund der Tiefenanalyse vom 2026-12-29: „Play“ an einer Zeile hielt die Angab
 
 - **Ein Weg für alle** (`CueMpv::play`): Zeile abspielen und „Show in mpv“ laufen neben dem Fenster, nacheinander. Die Angabe ist nur noch für einen Augenblick gesperrt.
 - **Tests:** `commands/mpv.rs` (`what_mpv_shows_can_be_read_while_mpv_starts`).
+
+## D241 – Server hinzufügen: Formular schließt, SSH-Passwort wird genutzt
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Nach „Add server“ und „Save“ war der Server gespeichert, das Formular blieb aber offen. Ein zweiter Klick legte ihn doppelt an, das eingegebene SSH-Passwort wurde nie benutzt.
+
+- **Ursache:** Das Formular liest die Nummer des neuen Servers aus der Antwort des Backends. React übernimmt die Liste aber erst später, die Nummer war deshalb noch leer.
+- **Behoben** in `useBackendValue.update`: Die Antwort wird sofort ausgewertet, nicht erst beim nächsten Zeichnen. Das gilt damit für jeden Aufrufer.
+- **Tests:** `servers-settings.test.tsx`.

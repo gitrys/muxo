@@ -46,11 +46,11 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
     setError(null);
     try {
       const data = await unwrap(write, failed);
-      setValue((current) => {
-        const next = apply(data, current);
-        kept.current = next;
-        return next;
-      });
+      // Applied here, not when React gets to it: the caller may read what `apply` found (D241).
+      const next = apply(data, kept.current);
+      kept.current = next;
+      // A change by `put` still on its way stays shown.
+      setValue(waiting.current === 0 ? next : (current) => apply(data, current));
       return true;
     } catch (e: unknown) {
       setError(messageOf(e));
