@@ -3985,3 +3985,12 @@ Entscheidung von gitrys zum offenen Punkt aus D51: Bisher vertraute Muxo beim er
 - **Das Backend prüft selbst:** `set_up` und `confirm` lehnen ohne bestätigten Fingerabdruck ab.
 - **Danach** gilt wie bisher nur der gemerkte Schlüssel; ein geänderter wird auch mit neuer Bestätigung abgelehnt, bis „Reset“ die Einrichtung verwirft (D51). Eingerichtete Server fragen nicht noch einmal.
 - **Tests:** `the_password_goes_only_to_the_host_key_the_user_confirmed` (`core/tests/ssh.rs`), `servers-settings.test.tsx`. Auf einem echten Server nicht geprüft.
+
+## D251 – Aufträge für hinzugefügte Untertitel: ein Weg im Backend
+
+*2026-12-29*
+
+„Sync to audio…“ (D68) und die Zeilen des Untertitel-Tabs (D74) prüften und füllten ihre Aufträge in zwei Commands fast gleich. Das stand in der Tauri-Schicht und hatte keine Tests.
+
+- **`core/src/subtitle_queue.rs`** (`SubtitleQueue`): sperrt im Remux und bei einem zweiten Auftrag für denselben Untertitel, sucht die Engine, wählt die Tonspur (D85, D120) und legt Regeln, Werte und Prüfung fest, wie sie gerade eingestellt sind. Die Commands reichen nur noch durch. Verhalten und Meldungen sind unverändert.
+- **Tests:** `core/tests/subtitle_queue.rs`, läuft auch auf GitHub, weil keine Engine startet.

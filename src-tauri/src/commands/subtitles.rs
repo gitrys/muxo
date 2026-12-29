@@ -851,19 +851,21 @@ pub(crate) fn set_silero(
     Ok(status)
 }
 
-/// The audio track a sync of the subtitle `subtitle_id` uses: the chosen one, else its default
-/// (D85, D120).
-pub(crate) fn chosen_or_default_audio(
-    chosen: Option<u32>,
-    tracks: &[muxo_core::mkvmerge::Track],
-    proposal: &proposal::Proposal,
-    subtitle_id: u32,
-) -> Result<u32, AppError> {
-    chosen
-        .or_else(|| sync::default_audio(tracks, proposal, subtitle_id))
-        .ok_or_else(|| {
-            AppError::InvalidState("The video has no audio track to sync to.".to_owned())
-        })
+/// What may be queued now, with the HI rules and the sync settings as they are set.
+fn subtitle_queue<'a>(
+    library: &'a SharedLibrary,
+    jobs: &'a Jobs,
+    settings: &SharedSettings,
+    tools: &'a SharedTools,
+) -> Result<SubtitleQueue<'a>, AppError> {
+    let settings = lock_settings(settings);
+    Ok(SubtitleQueue {
+        library,
+        jobs: jobs.manager()?,
+        tools,
+        settings: settings.sync(),
+        rules: settings.hi_rules().clone(),
+    })
 }
 
 /// Syncs the added subtitle `trackId` of the listed file `path` to its audio track
@@ -879,61 +881,7 @@ pub(crate) fn sync_subtitle(
     tools: State<'_, SharedTools>,
     request: sync::SyncRequest,
 ) -> Result<u32, AppError> {
-    let sync::SyncRequest {
-        path,
-        track_id,
-        audio_track_id,
-        engine,
-    } = request;
-    jobs.ensure_not_remuxing(&path)?;
-    let jobs = jobs.manager()?;
-    // As the Subtitles tab does: no second sync while one waits or runs on the track.
-    subtitle_process::ensure_track_free(jobs, &path, track_id)?;
-    let engine = sync::engine(&engine)?;
-    tools.find(&engine.program).map_err(|_| {
-        AppError::ToolNotFound(format!(
-            "{} is not installed; install it in the Tools view.",
-            engine.name
-        ))
-    })?;
-    let (title, audio_track_id) = {
-        let library = library::lock(&library);
-        let file = library
-            .file(&path)
-            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
-        let library::FileStatus::Ready { tracks, proposal } = &file.status else {
-            return Err(AppError::InvalidState(format!(
-                "{} is not analysed yet.",
-                file.name
-            )));
-        };
-        let audio = chosen_or_default_audio(audio_track_id, tracks, proposal, track_id)?;
-        sync::check_tracks(tracks, track_id, audio)?;
-        (
-            format!(
-                "Sync subtitle track {track_id} of {} with {}",
-                file.name, engine.name
-            ),
-            audio,
-        )
-    };
-    let settings = lock_settings(&settings).sync();
-    let silero = sync::silero_status(&tools, settings.silero).usable();
-    jobs.enqueue_for_track(
-        sync::JOB_KIND,
-        &title,
-        Some(&path),
-        Some(track_id),
-        &sync::SyncParams {
-            path: path.clone(),
-            track_id,
-            audio_track_id,
-            engine: engine.id.to_owned(),
-            values: sync::usable_values(engine, settings.values(engine), silero),
-            reject_implausible: settings.reject_implausible,
-            keep_audio: settings.keep_audio,
-        },
-    )
+    subtitle_queue(&library, &jobs, &settings, &tools)?.sync(&request)
 }
 
 /// Queues the rows of the Subtitles tab (D74): per added subtitle one job that removes HI and/or
@@ -949,118 +897,7 @@ pub(crate) fn process_subtitles(
     tools: State<'_, SharedTools>,
     requests: Vec<subtitle_process::ProcessRequest>,
 ) -> Result<Vec<subtitle_process::ProcessQueued>, AppError> {
-    let manager = jobs.manager()?;
-    let (rules, sync_settings) = {
-        let settings = lock_settings(&settings);
-        (settings.hi_rules().clone(), settings.sync())
-    };
-    // As for a single sync: silero only while it is usable, else the option's default (D70).
-    let silero = sync::silero_status(&tools, sync_settings.silero).usable();
-    let queue = |request: &subtitle_process::ProcessRequest| -> Result<u32, AppError> {
-        jobs.ensure_not_remuxing(&request.path)?;
-        subtitle_process::ensure_track_free(manager, &request.path, request.track_id)?;
-        let engine = match &request.sync {
-            Some(step) => {
-                let engine = sync::engine(&step.engine)?;
-                tools.find(&engine.program).map_err(|_| {
-                    AppError::ToolNotFound(format!(
-                        "{} is not installed; install it in the Tools view.",
-                        engine.name
-                    ))
-                })?;
-                Some(engine)
-            }
-            None => None,
-        };
-        let (title, audio) = {
-            let library = library::lock(&library);
-            if library.file(&request.path).is_none()
-                && let Some(loose) = library.loose(&request.path)
-            {
-                // Without a video only the HI step (D116).
-                let track = subtitle_process::check_loose(
-                    &loose.subtitle,
-                    request.track_id,
-                    request.remove_hi,
-                    request.sync.is_some(),
-                )?;
-                let name = track
-                    .external
-                    .as_ref()
-                    .map_or_else(|| request.path.clone(), |e| e.file_name.clone());
-                return manager.enqueue_for_track(
-                    subtitle_process::JOB_KIND,
-                    &format!("Process {name}"),
-                    Some(&request.path),
-                    Some(request.track_id),
-                    &subtitle_process::ProcessParams {
-                        path: request.path.clone(),
-                        track_id: request.track_id,
-                        remove_hi: request.remove_hi.then(|| rules.clone()),
-                        sync: None,
-                    },
-                );
-            }
-            let file = library.file(&request.path).ok_or_else(|| {
-                AppError::InvalidState(format!("{} is not in the file list.", request.path))
-            })?;
-            let library::FileStatus::Ready { tracks, proposal } = &file.status else {
-                return Err(AppError::InvalidState(format!(
-                    "{} is not analysed yet.",
-                    file.name
-                )));
-            };
-            let audio = match &request.sync {
-                Some(step) => Some(chosen_or_default_audio(
-                    step.audio_track_id,
-                    tracks,
-                    proposal,
-                    request.track_id,
-                )?),
-                None => None,
-            };
-            let subtitle =
-                subtitle_process::check(tracks, request.track_id, request.remove_hi, audio)?;
-            let name = subtitle.external.as_ref().map_or_else(
-                || format!("track {}", request.track_id),
-                |e| e.file_name.clone(),
-            );
-            (format!("Process {name} of {}", file.name), audio)
-        };
-        let sync = engine
-            .zip(audio)
-            .map(|(engine, audio)| subtitle_process::ProcessSync {
-                audio_track_id: audio,
-                engine: engine.id.to_owned(),
-                values: sync::usable_values(engine, sync_settings.values(engine), silero),
-                reject_implausible: sync_settings.reject_implausible,
-                keep_audio: sync_settings.keep_audio,
-            });
-        manager.enqueue_for_track(
-            subtitle_process::JOB_KIND,
-            &title,
-            Some(&request.path),
-            Some(request.track_id),
-            &subtitle_process::ProcessParams {
-                path: request.path.clone(),
-                track_id: request.track_id,
-                remove_hi: request.remove_hi.then(|| rules.clone()),
-                sync,
-            },
-        )
-    };
-    Ok(requests
-        .iter()
-        .map(|request| {
-            let queued = queue(request);
-            subtitle_process::ProcessQueued {
-                path: request.path.clone(),
-                track_id: request.track_id,
-                job: queued.as_ref().ok().copied(),
-                error: queued.err().map(|e| e.to_string()),
-            }
-        })
-        .collect())
+    Ok(subtitle_queue(&library, &jobs, &settings, &tools)?.process(&requests))
 }
 
 /// "Stop" of the Subtitles tab (D74): cancels the waiting processing jobs and the running one;

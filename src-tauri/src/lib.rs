@@ -56,6 +56,7 @@ use muxo_core::subdl::download::{
 };
 use muxo_core::subdl::{OnlineSource, Subdl, SubdlAccount, SubdlFile, SubdlQuery, SubdlResult};
 use muxo_core::subsource::SubSource;
+use muxo_core::subtitle_queue::SubtitleQueue;
 use muxo_core::subtitles::cues;
 use muxo_core::subtitles::hi::{self, HiRules};
 use muxo_core::tmdb::{

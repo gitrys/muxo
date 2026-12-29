@@ -53,6 +53,7 @@ pub mod speech;
 pub mod subdl;
 pub mod subsource;
 pub mod subtitle_process;
+pub mod subtitle_queue;
 pub mod subtitles;
 pub mod sync;
 pub mod title;
