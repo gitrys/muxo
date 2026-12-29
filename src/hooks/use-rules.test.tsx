@@ -77,4 +77,59 @@ describe("useRules saves by itself (W8, D207)", () => {
     await act(() => vi.advanceTimersByTimeAsync(RULES_SAVE_DELAY_MS));
     expect(commands.setRules).toHaveBeenCalledTimes(1);
   });
+
+  const named = (name: string) => (rules: RuleSet_Serialize) =>
+    ({ ...rules, profiles: [{ name }] }) as unknown as RuleSet_Serialize;
+  const nameOf = (rules: unknown) => (rules as { profiles: { name: string }[] }).profiles[0]?.name;
+  /** `setRules` that answers when told to. */
+  function slowSaves() {
+    const answers: (() => void)[] = [];
+    vi.mocked(commands.setRules).mockImplementation(
+      (rules) => new Promise((resolve) => answers.push(() => resolve(ok(rules as RuleSet_Serialize)))),
+    );
+    return answers;
+  }
+
+  it("resets a draft that is still open, so it does not come back when the settings are left", async () => {
+    vi.mocked(commands.resetRules).mockReset().mockResolvedValue(ok(RULES));
+    const { result } = await loaded();
+    act(() => result.current.change(named("Mine")));
+    await act(() => result.current.reset());
+    expect(result.current.draft).toBe(RULES);
+    expect(result.current.changed).toBe(false);
+    await act(() => result.current.flush());
+    expect(commands.setRules).not.toHaveBeenCalled();
+  });
+
+  it("saves a change made while a save runs after it, and one taken back too", async () => {
+    const answers = slowSaves();
+    const { result } = await loaded();
+    act(() => result.current.change(named("B")));
+    await act(() => vi.advanceTimersByTimeAsync(RULES_SAVE_DELAY_MS));
+    // Back to the saved rules while "B" is on its way.
+    act(() => result.current.change(() => RULES));
+    await act(() => vi.advanceTimersByTimeAsync(RULES_SAVE_DELAY_MS));
+    expect(commands.setRules).toHaveBeenCalledTimes(1);
+
+    await act(async () => answers[0]());
+    expect(commands.setRules).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(commands.setRules).mock.lastCall?.[0]).toBe(RULES);
+    await act(async () => answers[1]());
+    expect(result.current.draft).toBe(RULES);
+    expect(result.current.changed).toBe(false);
+  });
+
+  it("keeps the space typed before the next word though the backend trims it", async () => {
+    vi.mocked(commands.setRules).mockImplementation((rules) => Promise.resolve(ok(named(nameOf(rules).trim())(RULES))));
+    const { result } = await loaded();
+    act(() => result.current.change(named("Web ")));
+    await act(() => vi.advanceTimersByTimeAsync(RULES_SAVE_DELAY_MS));
+    expect(nameOf(result.current.saved)).toBe("Web");
+    expect(nameOf(result.current.draft)).toBe("Web ");
+    expect(result.current.changed).toBe(false);
+    // Left: nothing to save, and the field shows what was kept.
+    await act(() => result.current.flush());
+    expect(commands.setRules).toHaveBeenCalledTimes(1);
+    expect(nameOf(result.current.draft)).toBe("Web");
+  });
 });

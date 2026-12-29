@@ -54,25 +54,23 @@ export function HiRulesSections({ files: s, anchor }: { files: SubtitleFiles; an
   if (s.rules === null) return null;
   const rules = s.rules;
   const defaults = s.defaults;
-  const set = (patch: Partial<Rules>) => void s.setRules({ ...rules, ...patch });
+  const set = (patch: Partial<Rules>) => s.setRules({ ...rules, ...patch });
   const reset = <K extends keyof Rules>(key: K) =>
-    defaults === null || rules[key] === defaults[key] ? null : () => set({ [key]: defaults[key] } as Partial<Rules>);
+    defaults === null || rules[key] === defaults[key] ? null : () => void set({ [key]: defaults[key] } as Partial<Rules>);
   const flag = (key: Flag, name: string, hint?: ReactNode, extra?: ReactNode) => (
-    <SettingRow name={name} hint={hint} disabled={s.busy} onReset={reset(key)}>
+    <SettingRow name={name} hint={hint} onReset={reset(key)}>
       <span className="flex items-center gap-2">
         {extra}
-        <Switch checked={rules[key]} label={name} disabled={s.busy} onChange={(on) => set({ [key]: on } as Partial<Rules>)} />
+        <Switch checked={rules[key]} label={name} onChange={(on) => void set({ [key]: on } as Partial<Rules>)} />
       </span>
     </SettingRow>
   );
   const text = (key: Text, label: string, width: string, maxLength: number) => (
     <DraftField
-      key={`${key}-${rules[key]}`}
       value={rules[key]}
       label={label}
       width={width}
       maxLength={maxLength}
-      disabled={s.busy}
       onCommit={(value) => set({ [key]: value } as Partial<Rules>)}
     />
   );
@@ -119,25 +117,30 @@ export function HiRulesSections({ files: s, anchor }: { files: SubtitleFiles; an
   );
 }
 
-/** A short text, saved when the field is left or Enter is pressed; Esc puts the saved value back. */
+/**
+ * A short text, saved when the field is left or Enter is pressed; Esc puts the saved value back. A
+ * refused text stays.
+ */
 function DraftField({
   value,
   label,
   width,
   maxLength,
-  disabled,
   onCommit,
 }: {
   value: string;
   label: string;
   width: string;
   maxLength: number;
-  disabled: boolean;
-  onCommit: (value: string) => void;
+  onCommit: (value: string) => Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState(value);
+  // What is typed and not saved; null: the value itself shows, also one changed elsewhere.
+  const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
-    if (draft !== value) onCommit(draft);
+    if (draft === null || draft === value) return setDraft(null);
+    void onCommit(draft).then((took) => {
+      if (took) setDraft((now) => (now === draft ? null : now));
+    });
   };
   return (
     <input
@@ -145,13 +148,12 @@ function DraftField({
       aria-label={label}
       maxLength={maxLength}
       className={cn(FIELD, width)}
-      disabled={disabled}
-      value={draft}
+      value={draft ?? value}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") commit();
-        if (event.key === "Escape") setDraft(value);
+        if (event.key === "Escape") setDraft(null);
       }}
     />
   );

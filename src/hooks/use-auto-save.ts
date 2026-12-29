@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { sameButSpaces } from "@/lib/same-but-spaces";
 import { dismissToast, showToast } from "@/lib/toasts";
 
 /** The pause after the last change before a settings page saves (W8, D207). */
@@ -33,31 +34,60 @@ export function useAutoSave<T>({
   /** The draft from `useDraft`, made by the page so a preview of it can decide `ready`. */
   draft: [T | null, Dispatch<SetStateAction<T | null>>];
 }) {
-  const shown = draft ?? saved;
-  const changed = draft !== null && saved !== null && !same(draft, saved);
+  // The draft as `save` took it. It stays shown while the saved value differs only by spaces at the
+  // ends (`sameButSpaces`), so a pause while typing does not take the space before the next word.
+  const [taken, setTaken] = useState<T | null>(null);
+  const done = draft !== null && taken !== null && same(draft, taken);
+  const shown = draft !== null && (!done || sameButSpaces(draft, saved)) ? draft : saved;
+  const changed = draft !== null && saved !== null && !done && !same(draft, saved);
   const undoToast = useRef<number | null>(null);
   // The latest values for the save when the page goes.
-  const latest = useRef({ draft, saved, changed, ready, save });
+  const latest = useRef({ draft, changed, ready, save });
   useEffect(() => {
-    latest.current = { draft, saved, changed, ready, save };
+    latest.current = { draft, changed, ready, save };
   });
+  // What the backend has, also before the next render; what "Undo" brings back.
+  const kept = useRef(saved);
+  useEffect(() => {
+    kept.current = saved;
+  }, [saved]);
+  // The value on its way to the backend, and the last save sent. The saves run one after the
+  // other, so the newest value is written last.
+  const sending = useRef<T | null>(null);
+  const last = useRef<Promise<unknown> | null>(null);
+  /** Saves `value` after the saves before it; answers whether it was taken and what it replaced. */
+  const write = (value: T): Promise<{ took: boolean; before: T | null }> => {
+    const send = async () => {
+      const before = kept.current;
+      const took = await latest.current.save(value);
+      if (took) kept.current = value;
+      return { took, before };
+    };
+    sending.current = value;
+    const next = (last.current === null ? send() : last.current.then(send)).finally(() => {
+      if (last.current !== next) return;
+      last.current = null;
+      sending.current = null;
+    });
+    last.current = next;
+    return next;
+  };
 
   const key = draft === null ? null : JSON.stringify(draft);
   useEffect(() => {
-    if (!changed || !ready || draft === null || saved === null) return;
-    const before = saved;
+    if (!changed || !ready || draft === null) return;
     const sent = draft;
     const timer = setTimeout(() => {
-      void save(sent).then((took) => {
+      void write(sent).then(({ took, before }) => {
         if (!took) return;
-        setDraft((current) => (current !== null && same(current, sent) ? null : current));
+        setTaken(sent);
         if (undoToast.current !== null) dismissToast(undoToast.current);
         undoToast.current = showToast(`${what} saved.`, "info", {
           label: "Undo",
           run: () => {
             undoToast.current = null;
             setDraft(null);
-            void save(before);
+            if (before !== null) void write(before);
           },
         });
       });
@@ -67,12 +97,15 @@ export function useAutoSave<T>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, changed, ready]);
 
-  // The page goes (another page, another tab): what waits is saved now.
+  // The page goes (another page, another tab): what waits is saved now, also a change taken back
+  // while it was on its way.
   useEffect(
     () => () => {
-      const { draft: waiting, changed: pending, ready: fine, save: write } = latest.current;
-      if (pending && fine && waiting !== null) void write(waiting);
+      const { draft: waiting, changed: pending, ready: fine } = latest.current;
+      if (waiting === null || !fine) return;
+      if (sending.current === null ? pending : !same(waiting, sending.current)) void write(waiting);
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
@@ -80,7 +113,10 @@ export function useAutoSave<T>({
     /** The draft, or the saved value while nothing is changed; `null` until loaded. */
     shown,
     changed,
-    set: (next: T) => setDraft(next),
+    set: (next: T) => {
+      setTaken(null);
+      setDraft(next);
+    },
     /** Takes back the changes not saved (after a refusal). */
     discard: () => setDraft(null),
   };

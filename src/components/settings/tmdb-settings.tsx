@@ -169,7 +169,6 @@ function LimitsSection() {
           key={row.field}
           name={row.name}
           hint={row.hint}
-          disabled={busy}
           onReset={
             defaults !== null && shown[row.field] !== defaults[row.field]
               ? () => auto.set({ ...shown, [row.field]: defaults[row.field] })
@@ -180,7 +179,6 @@ function LimitsSection() {
             value={shown[row.field]}
             label={row.name}
             maxLength={row.maxLength}
-            disabled={busy}
             onChange={(value) => auto.set({ ...shown, [row.field]: value })}
           />
           <span className="w-16 text-xs text-muted-foreground">{row.unit}</span>

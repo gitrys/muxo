@@ -213,7 +213,7 @@ export function NumberField({
   value: number;
   label: string;
   maxLength: number;
-  disabled: boolean;
+  disabled?: boolean;
   onChange: (value: number) => void;
 }) {
   const [text, setText] = useState(String(value));
@@ -328,7 +328,7 @@ export function TemplateField({
   label: string;
   value: string;
   placeholders: readonly string[];
-  disabled: boolean;
+  disabled?: boolean;
   onChange: (value: string) => void;
   className?: string;
   placeholder?: string;

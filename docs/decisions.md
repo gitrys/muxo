@@ -3481,6 +3481,14 @@ Anlass: Audit vom 11.12. (`audit/2026-12-11_gesamtliste-befunde.md`, Paket 6: W8
 - **Nicht gemacht:** „Vorschau aus #3“ aus dem Auftrag ließ sich keinem Befund eindeutig zuordnen; der Rest von G32 (eine `Dot`-Komponente, ta05 D8) bleibt offen.
 - **Tests:** `use-rules.test.tsx` (eine Speicherung für mehrere Änderungen, Undo, abgelehnter Entwurf bleibt, `flush`), `use-auto-save.test.tsx` (Undo, Speichern beim Verlassen, Zurückhalten ohne `ready`), `settings-index.test.ts` (Abdeckung, Suche).
 
+**Nachtrag 2026-12-29 (Tiefenanalyse):** Zwei Fehler im Speichern.
+
+- „Reset to defaults“ hielt nicht: Der alte Entwurf blieb stehen und wurde beim Verlassen der Settings zurückgeschrieben. Die Antwort auf den Reset ist jetzt immer der neue Entwurf.
+- Beim Speichern waren die Felder gesperrt oder wurden danach neu aufgebaut; der Cursor war weg. Auf den Seiten für Regeln, Dateinamen, TMDB-Grenzen, Untertitel, Sync und Audio Sync bleiben Werte jetzt bedienbar. Knöpfe, die etwas starten (Reset aller Regeln, Schlüssel, silero), bleiben gesperrt, solange etwas läuft.
+- Weil man jetzt während des Speicherns weiter ändern kann, laufen die Speichervorgänge nacheinander, der neueste zuletzt (`use-rules`, `use-auto-save`). Seiten, die bei jeder Änderung speichern, nehmen `put` aus `use-backend-value`: Der Wert gilt sofort, eine Ablehnung zeigt wieder den Stand des Backends.
+- Das Backend schneidet Leerzeichen am Rand ab. Solange sich Entwurf und gespeicherter Stand nur darin unterscheiden, bleibt der Entwurf stehen (`sameButSpaces`), sonst verlöre „Web “ beim Weitertippen das Leerzeichen.
+- **Tests:** `use-rules.test.tsx`, `use-auto-save.test.tsx`, `use-backend-value.test.tsx`, `auto-save-focus.test.tsx`.
+
 ## D208 – Online subtitles: nur fehlende Untertitel, FPS, eine Sprachangabe, Quelle als Pille
 
 *2026-12-11*

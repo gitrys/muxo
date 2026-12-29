@@ -517,7 +517,8 @@ function SaveStatus({ rules }: { rules: Rules }) {
 
 function PageEditor({ page, rules, anchor }: { page: RulePage; rules: Rules; anchor: string | null }) {
   if (rules.draft === null) return null;
-  const props = { rules: rules.draft, defaults: rules.defaults, disabled: rules.busy, onChange: rules.change };
+  // Never off while the rules save themselves: a field that is off loses the focus mid-typing.
+  const props = { rules: rules.draft, defaults: rules.defaults, disabled: false, onChange: rules.change };
   switch (page) {
     case "profiles":
       // A link to a folded profile opens it (D79).

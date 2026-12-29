@@ -106,14 +106,12 @@ export function FileNamesSettings() {
         <SettingRow
           name="Remuxed files"
           hint="Template: named by the templates below. Keep source name: as before, the name of the source file."
-          disabled={busy}
           onReset={resetOf("rename")}
         >
           <SegmentedControl
             label="Remuxed files"
             value={shown.rename ? "template" : "keep"}
             options={RENAME_CHOICES}
-            disabled={busy}
             onChange={(value) => set({ rename: value === "template" })}
           />
         </SettingRow>
@@ -121,7 +119,7 @@ export function FileNamesSettings() {
           name="Films"
           hint="Placeholders: click one to put it in at the cursor."
           stacked
-          disabled={busy || off}
+          disabled={off}
           onReset={resetOf("films")}
         >
           <TemplateField
@@ -130,7 +128,7 @@ export function FileNamesSettings() {
             maxLength={200}
             value={shown.films}
             placeholders={FILM_PLACEHOLDERS}
-            disabled={busy || off}
+            disabled={off}
             onChange={(films) => set({ films })}
           />
         </SettingRow>
@@ -138,7 +136,7 @@ export function FileNamesSettings() {
           name="Episodes"
           hint="A double episode gets both numbers: S01E01-E02."
           stacked
-          disabled={busy || off}
+          disabled={off}
           onReset={resetOf("episodes")}
         >
           <TemplateField
@@ -147,21 +145,21 @@ export function FileNamesSettings() {
             maxLength={200}
             value={shown.episodes}
             placeholders={EPISODE_PLACEHOLDERS}
-            disabled={busy || off}
+            disabled={off}
             onChange={(episodes) => set({ episodes })}
           />
         </SettingRow>
         <SettingRow
           name="Season and episode"
           hint="With a leading zero below 10, or without. From 10 on the number stays as it is."
-          disabled={busy || off}
+          disabled={off}
           onReset={resetOf("leadingZero")}
         >
           <SegmentedControl
             label="Season and episode"
             value={shown.leadingZero ? "zero" : "plain"}
             options={ZERO_CHOICES}
-            disabled={busy || off}
+            disabled={off}
             onChange={(value) => set({ leadingZero: value === "zero" })}
           />
         </SettingRow>
@@ -171,27 +169,27 @@ export function FileNamesSettings() {
         <SettingRow
           name="Title from"
           hint="TMDB: the match found for the original language. File name: title and year as read from the file name."
-          disabled={busy || off}
+          disabled={off}
           onReset={resetOf("titleFrom")}
         >
           <SegmentedControl
             label="Title from"
             value={shown.titleFrom}
             options={TITLE_FROM_CHOICES}
-            disabled={busy || off}
+            disabled={off}
             onChange={(titleFrom) => set({ titleFrom })}
           />
         </SettingRow>
         <SettingRow
           name="Title language"
           hint="The title as TMDB gives it in this language. Muxo asks TMDB once per film or series and keeps the answer."
-          disabled={busy || off || fromFile}
+          disabled={off || fromFile}
           onReset={resetOf("titleLanguage")}
         >
           <select
             aria-label="Title language"
             className={cn(FIELD, "w-48")}
-            disabled={busy || off || fromFile}
+            disabled={off || fromFile}
             value={shown.titleLanguage}
             onChange={(event) => set({ titleLanguage: event.target.value })}
           >
@@ -205,14 +203,14 @@ export function FileNamesSettings() {
         <SettingRow
           name="Without a TMDB match"
           hint="When TMDB found nothing, the match is uncertain, or the title is not looked up yet."
-          disabled={busy || off || fromFile}
+          disabled={off || fromFile}
           onReset={resetOf("withoutMatch")}
         >
           <SegmentedControl
             label="Without a TMDB match"
             value={shown.withoutMatch}
             options={WITHOUT_MATCH_CHOICES}
-            disabled={busy || off || fromFile}
+            disabled={off || fromFile}
             onChange={(withoutMatch) => set({ withoutMatch })}
           />
         </SettingRow>

@@ -108,7 +108,7 @@ export function SyncSettings({
     );
   }
   const current = settings.value;
-  const save = (next: SyncSettings_Serialize) => void settings.save(() => commands.setSyncSettings(next));
+  const save = (next: SyncSettings_Serialize) => settings.put(next, () => commands.setSyncSettings(next));
   const setValue = (engine: string, key: string, value: OptionValue) =>
     save({ ...current, options: { ...current.options, [engine]: { ...current.options[engine], [key]: value } } });
   // Only the chosen engine's options are shown; the others' stay saved (observation 13).
@@ -139,7 +139,6 @@ export function SyncSettings({
               )}
             </>
           }
-          disabled={settings.busy}
           // No "Reset" or changed-value dot here: the engine that is the default says so in its
           // label (D93 addendum). The backend lists it first.
         >
@@ -148,7 +147,6 @@ export function SyncSettings({
             <select
               aria-label="Engine"
               className={cn(FIELD, "w-48")}
-              disabled={settings.busy}
               value={chosen?.id ?? ""}
               onChange={(event) => save({ ...current, engine: event.target.value })}
             >
@@ -164,13 +162,11 @@ export function SyncSettings({
         <SettingRow
           name="Reject implausible sync"
           hint="For every engine. Keeps the subtitle as it was when the cues moved by very different amounts. A sync that splits on purpose (e.g. a missing ad break) is refused too; turn this off for such files."
-          disabled={settings.busy}
           onReset={current.rejectImplausible ? () => save({ ...current, rejectImplausible: false }) : null}
         >
           <Switch
             checked={current.rejectImplausible}
             label="Reject implausible sync"
-            disabled={settings.busy}
             onChange={(on) => save({ ...current, rejectImplausible: on })}
           />
         </SettingRow>
@@ -191,7 +187,6 @@ export function SyncSettings({
                 key={`${chosen.id}-${option.key}`}
                 name={option.label}
                 hint={option.hint ?? undefined}
-                disabled={settings.busy}
                 onReset={value === fallback ? null : () => setValue(chosen.id, option.key, fallback)}
               >
                 <OptionField
@@ -199,7 +194,6 @@ export function SyncSettings({
                   value={value}
                   // The engine stays in the accessible name: the visible one is in the section title.
                   label={`${chosen.name}: ${option.label}`}
-                  disabled={settings.busy}
                   onChange={(next) => setValue(chosen.id, option.key, next)}
                 />
               </SettingRow>
@@ -223,7 +217,7 @@ export function VisualSyncSettings({ sync }: { sync: SyncSettingsState }) {
   if (settings.value === null) return null;
   const current = settings.value;
   const lines = current.visualLines;
-  const save = (next: SyncSettings_Serialize) => void settings.save(() => commands.setSyncSettings(next));
+  const save = (next: SyncSettings_Serialize) => settings.put(next, () => commands.setSyncSettings(next));
   const rows = [
     {
       key: "fromStart",
@@ -245,7 +239,6 @@ export function VisualSyncSettings({ sync }: { sync: SyncSettingsState }) {
           key={row.key}
           name={row.name}
           hint={row.hint}
-          disabled={settings.busy}
           onReset={
             row.value === VISUAL_LINES_DEFAULT[row.key]
               ? null
@@ -253,12 +246,10 @@ export function VisualSyncSettings({ sync }: { sync: SyncSettingsState }) {
           }
         >
           <DecimalField
-            key={String(row.value)}
             value={row.value}
             min={1}
             max={VISUAL_LINE_MAX}
             label={row.name}
-            disabled={settings.busy}
             onCommit={(n) => save({ ...current, visualLines: { ...lines, [row.key]: Math.round(n) } })}
           />
         </SettingRow>
@@ -282,8 +273,10 @@ export function KeepAudioSettings({ sync }: { sync: SyncSettingsState }) {
   if (settings.value === null) return null;
   const current = settings.value;
   const keep = current.keepAudio;
-  const save = (next: AudioKeeping_Serialize) =>
-    void settings.save(() => commands.setSyncSettings({ ...current, keepAudio: next }));
+  const save = (next: AudioKeeping_Serialize) => {
+    const all = { ...current, keepAudio: next };
+    return settings.put(all, () => commands.setSyncSettings(all));
+  };
   const untilDone = keep.until === "untilDone";
   return (
     <SettingsSection title="Cut-out audio">
@@ -294,14 +287,12 @@ export function KeepAudioSettings({ sync }: { sync: SyncSettingsState }) {
             ? "Also across restarts, until the file is remuxed or edited in place, or removed from the list. About 115 MB per hour of film."
             : "The last three used, until Muxo starts again."
         }
-        disabled={settings.busy}
         onReset={keep.until === KEEP_AUDIO_DEFAULT.until ? null : () => save({ ...keep, until: KEEP_AUDIO_DEFAULT.until })}
       >
         <SegmentedControl
           label="Keep cut-out audio"
           value={keep.until}
           options={KEEP_AUDIO_CHOICES}
-          disabled={settings.busy}
           onChange={(until) => save({ ...keep, until })}
         />
       </SettingRow>
@@ -312,18 +303,17 @@ export function KeepAudioSettings({ sync }: { sync: SyncSettingsState }) {
             ? "When the kept audio grows beyond this, the least recently used goes first."
             : "Only with “Until the file is done”."
         }
-        disabled={settings.busy || !untilDone}
+        disabled={!untilDone}
         onReset={
           keep.limitGb === KEEP_AUDIO_DEFAULT.limitGb ? null : () => save({ ...keep, limitGb: KEEP_AUDIO_DEFAULT.limitGb })
         }
       >
         <DecimalField
-          key={String(keep.limitGb)}
           value={keep.limitGb}
           min={AUDIO_LIMIT_MIN_GB}
           max={AUDIO_LIMIT_MAX_GB}
           label="Largest size of kept audio in GB"
-          disabled={settings.busy || !untilDone}
+          disabled={!untilDone}
           onCommit={(n) => save({ ...keep, limitGb: Math.round(n) })}
         />
       </SettingRow>
@@ -420,27 +410,24 @@ function OptionField({
   option,
   value,
   label,
-  disabled,
   onChange,
 }: {
   option: EngineOption_Serialize;
   value: OptionValue;
   label: string;
-  disabled: boolean;
-  onChange: (value: OptionValue) => void;
+  onChange: (value: OptionValue) => Promise<boolean>;
 }) {
   switch (option.kind) {
     case "toggle":
-      return <Switch checked={value === true} label={label} disabled={disabled} onChange={onChange} />;
+      return <Switch checked={value === true} label={label} onChange={(on) => void onChange(on)} />;
     case "choice":
       // More than a few choices (speech detection with silero: seven) would be too wide as segments.
       return option.choices.length > SEGMENTS_MAX ? (
         <select
           aria-label={label}
           className={cn(FIELD, "w-56")}
-          disabled={disabled}
           value={typeof value === "string" ? value : option.default}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => void onChange(event.target.value)}
         >
           {option.choices.map((choice) => (
             <option key={choice.value} value={choice.value}>
@@ -453,26 +440,23 @@ function OptionField({
           label={label}
           value={typeof value === "string" ? value : option.default}
           options={option.choices}
-          disabled={disabled}
-          onChange={onChange}
+          onChange={(choice) => void onChange(choice)}
         />
       );
     case "number":
       return (
         <DecimalField
-          key={String(value)}
           value={typeof value === "number" ? value : (option.default ?? 0)}
           min={option.min ?? 0}
           max={option.max ?? Number.MAX_SAFE_INTEGER}
           label={label}
-          disabled={disabled}
           onCommit={onChange}
         />
       );
   }
 }
 
-/** A number with decimals, saved when left or on Enter; outside its range it goes back. */
+/** A number with decimals, saved when left or on Enter; outside its range it goes back, a refused one stays. */
 export function DecimalField({
   value,
   min,
@@ -485,15 +469,19 @@ export function DecimalField({
   min: number;
   max: number;
   label: string;
-  disabled: boolean;
-  onCommit: (value: number) => void;
+  disabled?: boolean;
+  onCommit: (value: number) => Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState(String(value));
+  // What is typed and not saved; null: the value itself shows, also one changed elsewhere.
+  const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
+    if (draft === null) return;
     const number = Number(draft.replace(",", "."));
-    if (draft.trim() !== "" && Number.isFinite(number) && number >= min && number <= max) {
-      if (number !== value) onCommit(number);
-    } else setDraft(String(value));
+    const fits = draft.trim() !== "" && Number.isFinite(number) && number >= min && number <= max;
+    if (!fits || number === value) return setDraft(null);
+    void onCommit(number).then((took) => {
+      if (took) setDraft((now) => (now === draft ? null : now));
+    });
   };
   return (
     <input
@@ -502,12 +490,12 @@ export function DecimalField({
       aria-label={`${label} (${min}–${max})`}
       className={cn(FIELD, "w-20 text-right tabular-nums")}
       disabled={disabled}
-      value={draft}
+      value={draft ?? String(value)}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") commit();
-        if (event.key === "Escape") setDraft(String(value));
+        if (event.key === "Escape") setDraft(null);
       }}
     />
   );

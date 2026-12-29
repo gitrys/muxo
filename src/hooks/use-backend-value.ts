@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { messageOf, unwrap, type Outcome } from "@/lib/backend";
 
 /**
@@ -11,12 +11,19 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // For `put`: the value the backend has, the newest change and the ones on their way.
+  const kept = useRef<T | null>(null);
+  const newest = useRef(0);
+  const waiting = useRef(0);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     let active = true;
     unwrap(read, `${what} could not be read`)
       .then((data) => {
-        if (active) setValue(data);
+        if (!active) return;
+        kept.current = data;
+        setValue(data);
       })
       .catch((e: unknown) => {
         if (active) setError(messageOf(e));
@@ -39,7 +46,11 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
     setError(null);
     try {
       const data = await unwrap(write, failed);
-      setValue((current) => apply(data, current));
+      setValue((current) => {
+        const next = apply(data, current);
+        kept.current = next;
+        return next;
+      });
       return true;
     } catch (e: unknown) {
       setError(messageOf(e));
@@ -54,6 +65,37 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
     return update(write, (data) => data);
   }
 
+  /**
+   * Shows `next` at once and writes it after the changes before it, for controls that save on each
+   * change: they stay usable (and keep the focus) while a save runs, and a change made meanwhile
+   * builds on this one. A refusal shows what the backend has again, with the message in `error`.
+   * Resolves to true when the backend took it.
+   */
+  function put(next: T, write: () => Promise<Outcome<T>>): Promise<boolean> {
+    const turn = ++newest.current;
+    waiting.current += 1;
+    setValue(next);
+    setBusy(true);
+    const done = queue.current.then(async () => {
+      setError(null);
+      try {
+        const data = await unwrap(write, `${what} could not be saved`);
+        kept.current = data;
+        if (turn === newest.current) setValue(data);
+        return true;
+      } catch (e: unknown) {
+        setError(messageOf(e));
+        if (turn === newest.current) setValue(kept.current);
+        return false;
+      } finally {
+        waiting.current -= 1;
+        if (waiting.current === 0) setBusy(false);
+      }
+    });
+    queue.current = done;
+    return done;
+  }
+
   /** Runs an action that changes no value, e.g. opening a folder. */
   async function act(action: () => Promise<Outcome<unknown>>, failed: string): Promise<void> {
     setError(null);
@@ -65,7 +107,10 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
   }
 
   /** Takes a value the backend sent with another answer, e.g. the list after a setup. */
-  const replace = (data: T) => setValue(data);
+  const replace = (data: T) => {
+    kept.current = data;
+    setValue(data);
+  };
 
   /**
    * Reads the value again, e.g. when a part that stays loaded is shown again and the value may have
@@ -74,11 +119,14 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
   function reload(): void {
     unwrap(read, `${what} could not be read`)
       .then((data) => {
+        // A change on its way is newer than what was read.
+        if (waiting.current > 0) return;
+        kept.current = data;
         setValue(data);
         setError(null);
       })
       .catch((e: unknown) => setError(messageOf(e)));
   }
 
-  return { value, error, busy, save, update, act, replace, reload };
+  return { value, error, busy, save, put, update, act, replace, reload };
 }

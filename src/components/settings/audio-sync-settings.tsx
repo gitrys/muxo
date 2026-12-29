@@ -18,7 +18,7 @@ export function AudioSyncSettings() {
     );
   }
   const gb = limit.value;
-  const save = (next: number) => void limit.save(() => commands.setDecodedAudioLimit(next));
+  const save = (next: number) => limit.put(next, () => commands.setDecodedAudioLimit(next));
   return (
     <div className="flex flex-col gap-6">
       {limit.error && <ErrorLine message={limit.error} />}
@@ -26,16 +26,13 @@ export function AudioSyncSettings() {
         <SettingRow
           name="Largest size (GB)"
           hint="The tracks a measurement decoded, for the waveforms and to hear them: about 0.6 GB per episode of 45 minutes (two tracks, each kept to measure and to hear). They stay across restarts; when they grow beyond this, the least recently used go first, at the next measurement."
-          disabled={limit.busy}
-          onReset={gb === DECODED_LIMIT_DEFAULT_GB ? null : () => save(DECODED_LIMIT_DEFAULT_GB)}
+          onReset={gb === DECODED_LIMIT_DEFAULT_GB ? null : () => void save(DECODED_LIMIT_DEFAULT_GB)}
         >
           <DecimalField
-            key={String(gb)}
             value={gb}
             min={DECODED_LIMIT_MIN_GB}
             max={DECODED_LIMIT_MAX_GB}
             label="Largest size of decoded audio in GB"
-            disabled={limit.busy}
             onCommit={(n) => save(Math.round(n))}
           />
         </SettingRow>
