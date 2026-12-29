@@ -25,6 +25,7 @@ use muxo_core::library::{FileStamp, FileStatus, Library};
 use muxo_core::mkvmerge::{self, TrackKind};
 use muxo_core::speech::{SpeechLane, SpeechSide, SpeechSource};
 use muxo_core::subtitles::{drift, srt};
+use muxo_core::sync::{self, AudioKeeping, SyncInput};
 use muxo_core::tools::{self, ToolLocator};
 use muxo_core::track_cues;
 
@@ -427,6 +428,46 @@ fn both_tracks_of_a_pair_stay_within_a_small_limit() {
             );
         }
     }
+}
+
+/// D238: "Sync to audio" hears a track that starts late where the film plays it.
+#[test]
+fn the_audio_for_a_sync_lies_on_the_time_of_the_film() {
+    let temp = TempDir::new("sync-late-audio");
+    let late = temp.0.join("late.mkv");
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let status = std::process::Command::new(mkvmerge)
+        .args(["-q", "-o"])
+        .arg(&late)
+        .args(["--sync", "1:1500"])
+        .arg(fixture("reference.mkv"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let cut = |video: &Path| {
+        let wav = sync::cut_out_audio(
+            &SyncInput {
+                video,
+                audio_id: 1,
+                subtitle: Path::new("unused.srt"),
+                charset: None,
+                work_dir: &temp.0.join("work"),
+                audio_cache: &temp.0.join("audio"),
+                keep_audio: AudioKeeping::default(),
+            },
+            &locator(),
+            None,
+            &|_, _| {},
+        )
+        .unwrap();
+        // Without the header, some 100 bytes; what is left of it is no matter here.
+        samples(&wav)
+    };
+    let (on_time, delayed) = (cut(Path::new(&fixture("reference.mkv"))), cut(&late));
+    let loud = |samples: &[f32]| samples.iter().skip(100).position(|s| s.abs() > 500.0);
+    let shift = loud(&delayed).unwrap() - loud(&on_time).unwrap();
+    let ms = shift / 16;
+    assert!((1450..=1550).contains(&ms), "moved by {ms} ms");
 }
 
 /// Writes the merge, then checks it: the tracks and, lined up again, the added track against the

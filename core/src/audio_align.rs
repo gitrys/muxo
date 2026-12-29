@@ -725,7 +725,6 @@ fn decode_kept(
                 sample_rate: *rate,
                 format: "s16le",
                 output: part,
-                on_timeline: true,
                 also: missing
                     .get(1)
                     .map(|(rate, _, part)| (*rate, part.as_path())),

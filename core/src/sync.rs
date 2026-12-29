@@ -1205,7 +1205,10 @@ fn engine_messages(engine: &Engine, ran: &platform::ProcessOutput) -> String {
 /// ffmpeg. Written under another name and renamed when whole, so a cancel or a crash never leaves
 /// half a track that a later sync would take; what goes beyond `input.keep_audio` is removed
 /// ([`prune_audio`]).
-fn cut_out_audio(
+///
+/// Sample 0 is the file's time 0 (D238): a track that starts later has silence before it, or the
+/// engines would take its first sound for the start of the film.
+pub fn cut_out_audio(
     input: &SyncInput<'_>,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
@@ -1218,6 +1221,8 @@ fn cut_out_audio(
         file_cache::video_key(input.video),
         file_cache::key(input.video, input.audio_id)?
     );
+    // "-t0": audio kept by an older Muxo starts with the track's first sample instead.
+    let key = format!("{key}-t0");
     let wav = input.audio_cache.join(format!("{key}.wav"));
     if wav.is_file() {
         progress(Some(0.0), "Using the audio cut out before…");
@@ -1236,7 +1241,6 @@ fn cut_out_audio(
             // The name does not end in .wav while it is written.
             format: "wav",
             output: &part,
-            on_timeline: false,
             also: None,
         },
         locator,
@@ -1265,17 +1269,16 @@ pub(crate) struct AudioDecode<'a> {
     /// ffmpeg's output format: "wav", or "s16le" for bare samples (D141).
     pub format: &'a str,
     pub output: &'a Path,
-    /// Sample 0 is the file's time 0: a track that starts later is preceded by silence, one
-    /// that starts before 0 is cut (D141). Off, the samples start with the track's first.
-    pub on_timeline: bool,
     /// A second output written in the same run, at its own rate (same format, channels and time
     /// line): the track to hear beside the one measured (D155). The input is decoded once.
     pub also: Option<(u32, &'a Path)>,
 }
 
-/// Decodes `decode.audio_id` of `decode.video` with ffmpeg into `decode.output`, reporting how far
-/// it is (0 to 1) when ffprobe knows the length (D123). Any failure or a cancel removes the output
-/// (both, with [`AudioDecode::also`]), so a half-written file never stays.
+/// Decodes `decode.audio_id` of `decode.video` with ffmpeg into `decode.output`, on the file's time
+/// line: sample 0 is its time 0, a track that starts later has silence before it, one that starts
+/// before 0 is cut (D141, D238). Reports how far it is (0 to 1) when ffprobe knows the length
+/// (D123). Any failure or a cancel removes the output (both, with [`AudioDecode::also`]), so a
+/// half-written file never stays.
 pub(crate) fn decode_audio(
     decode: &AudioDecode<'_>,
     locator: &ToolLocator,
@@ -1311,15 +1314,13 @@ pub(crate) fn decode_audio(
     ];
     // Each output names all its options again; ffmpeg decodes the input once for all of them.
     for (rate, output) in &rates {
-        args.extend::<[&std::ffi::OsStr; 3]>(["-map".as_ref(), map.as_ref(), "-vn".as_ref()]);
-        if decode.on_timeline {
+        args.extend::<[&std::ffi::OsStr; 14]>([
+            "-map".as_ref(),
+            map.as_ref(),
+            "-vn".as_ref(),
             // Pads or trims the start to the track's first timestamp; gaps are filled with silence.
-            args.extend([
-                std::ffi::OsStr::new("-af"),
-                std::ffi::OsStr::new("aresample=async=1:first_pts=0"),
-            ]);
-        }
-        args.extend::<[&std::ffi::OsStr; 9]>([
+            "-af".as_ref(),
+            "aresample=async=1:first_pts=0".as_ref(),
             "-ac".as_ref(),
             "1".as_ref(),
             "-ar".as_ref(),
