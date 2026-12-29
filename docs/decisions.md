@@ -3729,6 +3729,7 @@ Fund der Tiefenanalyse vom 2026-12-29: Eine abgeschnittene MKV (Kopie abgebroche
 - **Gewählt vom Nutzer:** ablehnen statt trotzdem remuxen und melden. Eine beschädigte MKV, der nur das Ende fehlt, lässt sich mit Muxo also nicht mehr remuxen.
 - **Grenze:** War eine entfernte Spur deutlich länger als der Film, kommt der Hinweis zu Unrecht; die Datei bleibt in jedem Fall.
 - **Tests:** `matroska.rs`, `remux.rs` (Einheitstest der Schwelle), `core/tests/remux.rs` (`an_incomplete_film_is_never_done_without_a_word`), `core/tests/quick_edit.rs` (`an_incomplete_file_is_not_edited`).
+- **Nachtrag 2026-12-29, Audio Sync:** „Replace source“ und „New file“ prüfen vor dem Schreiben den Film und die Datei mit der neuen Tonspur genauso. Vorher ersetzte „Replace source“ einen halben Film und meldete Erfolg; ein Längenvergleich hilft dort nicht, weil der Kopf weiter die volle Laufzeit nennt. Test: `core/tests/audio_align.rs` (`an_incomplete_file_is_not_merged`).
 
 ## D227 – Unbekannte Originalsprache: Tonspuren vorerst behalten
 

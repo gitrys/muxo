@@ -18,6 +18,7 @@ use crate::analysis::{self, AnalysisTools};
 use crate::jobs::{JobContext, JobKind, JobManager, JobOutcome, Lane};
 use crate::language::LanguageTag;
 use crate::library::{self, FileStamp, Library};
+use crate::matroska;
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
 use crate::reach;
@@ -747,6 +748,9 @@ pub fn merge(
         )));
     }
     params.check_reference()?;
+    // mkvmerge reads a file that breaks off to its end without a word (D226).
+    matroska::check_complete(reference)?;
+    matroska::check_complete(other)?;
     let reference_tracks = mkvmerge::identify_cancellable(mkvmerge, reference, cancel)?;
     let other_tracks = mkvmerge::identify_cancellable(mkvmerge, other, cancel)?;
     check_audio(&other_tracks, request.other_track, other)?;

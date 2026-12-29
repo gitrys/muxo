@@ -1069,6 +1069,57 @@ fn a_video_track_is_not_taken_as_audio() {
     assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
 }
 
+/// D226: a film or a dub that is only partly there is refused before anything is written.
+#[test]
+fn an_incomplete_file_is_not_merged() {
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    for target in [MergeTarget::ReplaceSource, MergeTarget::NewFile] {
+        for cut in ["Film.mkv", "Dub.mkv"] {
+            let temp = TempDir::new(&format!("merge-incomplete-{target:?}-{cut}"));
+            for (name, from) in [
+                ("Film.mkv", "reference.mkv"),
+                ("Dub.mkv", "dub-delayed.mkv"),
+            ] {
+                let mut bytes = fs::read(fixture(from)).unwrap();
+                if name == cut {
+                    bytes.truncate(bytes.len() / 2);
+                }
+                fs::write(temp.0.join(name), bytes).unwrap();
+            }
+            let before = fs::read(temp.0.join("Film.mkv")).unwrap();
+            let params = params(
+                request(
+                    &temp.0.join("Dub.mkv").to_string_lossy(),
+                    1,
+                    -1250,
+                    &temp.0.join("Film.mkv").to_string_lossy(),
+                    target,
+                ),
+                &temp.0,
+            );
+            let result = audio_merge::merge(
+                &Merge {
+                    mkvmerge: &mkvmerge,
+                    params: &params,
+                    trash: &no_trash,
+                    stretch: None,
+                },
+                None,
+                |_| {},
+            );
+            let error = result
+                .expect_err("half a file must not be merged")
+                .to_string();
+            assert!(
+                error.contains(&format!("{cut} is incomplete")),
+                "{target:?}: {error}"
+            );
+            assert_eq!(fs::read(temp.0.join("Film.mkv")).unwrap(), before);
+            assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 2);
+        }
+    }
+}
+
 #[test]
 fn only_an_mkv_is_replaced() {
     let temp = TempDir::new("merge-replace-mp4");
