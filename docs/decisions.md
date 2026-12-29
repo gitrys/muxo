@@ -3665,5 +3665,16 @@ Fund der Tiefenanalyse vom 2026-12-29: „Remux all 11 ready“ stand neben dem 
 - **Text:** mit Dateien im Prüfbedarf „Remux all 11 (10 to review)“, sonst wie bisher „Remux all 11 ready“. „Ready“ steht nie neben einer Zahl, die Prüfbedarf enthält.
 - **Zweiter Remux** bleibt möglich, aber nur bewusst: „Remux again“ an der Datei oder „Remux“ im Rechtsklick-Menü.
 - Ohne Datei ist der Knopf gesperrt mit Grund (Style-Guide §7) statt `disabled`.
+- Unter 1280 px Fensterbreite entfällt die sichtbare Beschriftung „Output folder:“ (für Screenreader bleibt sie), damit der längere Text des Knopfs den Fortschritt nicht früher verdeckt als vorher (gemessen: ab etwa 1180 px, wie bisher).
 - Die Auswahl selbst bleibt nach dem Remux bestehen, damit weitere Aktionen auf dieselben Dateien möglich sind.
 - **Tests:** `remux-jobs.test.ts`, `remux-bar-after-jobs.test.tsx`.
+
+## D222 – Kopf der Staffel- und Serienansicht: Knöpfe unter dem Titel, „Confirm“ an der Warnung
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Titel, Zähler und bis zu fünf Bedienelemente teilten sich eine Zeile, in der nur der Titel schrumpfen durfte. Bei 1400 × 800 mit offener Ordnerleiste verschwand er. Und die Ansicht warnte „uncertain match“, ohne eine Möglichkeit zum Bestätigen.
+
+- Oben stehen Titel, Staffel, Zähler und „⋯“. Die übrigen Knöpfe stehen in der Zeile der Originalsprache und brechen bei wenig Platz darunter um. Gemessen in Chromium: Der Titel „The Twilight Zone“ bleibt mit Ordnerleiste bis 1120 px Fensterbreite ganz lesbar, ohne Überlappung bis 1000 px.
+- „Confirm“ (D185) steht wie bei einer einzelnen Datei neben der Warnung. Der Treffer gehört der Serie, eine Folge genügt deshalb.
+- **Tests:** `group-view.test.tsx`; das Aussehen in der App steht in `docs/e2e-pending.md`.

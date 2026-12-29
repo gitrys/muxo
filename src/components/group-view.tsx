@@ -23,6 +23,8 @@ import {
   initiallyOpen,
   initiallyOpenSeasons,
 } from "@/lib/group-view";
+import { messageOf } from "@/lib/backend";
+import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
 import type { Work } from "@/lib/work";
 
@@ -89,6 +91,12 @@ export function GroupView({
   const counts = groupCounts(files, work);
   const quickEditable = files.filter((f) => work.quickEditable(f.path)).map((f) => f.path);
   const first = files[0];
+  const locked = files.some((f) => work.locked(f.path));
+  // The match is the series' own, so confirming it at one episode does it for all (D185, D222).
+  const confirmMatch = () => {
+    if (first === undefined) return;
+    void details.tmdb.confirm([first.path]).catch((e: unknown) => showToast(messageOf(e), "warning"));
+  };
   const flip = (before: ReadonlySet<string>, key: string) => {
     const next = new Set(before);
     if (next.has(key)) next.delete(key);
@@ -127,7 +135,36 @@ export function GroupView({
               {counts.done > 0 && <span className="text-success"> · {counts.done} done</span>}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          {fileMenu !== undefined && (
+            // The same entries as a right-click on its heading in the list, for all its episodes; its
+            // own buttons below expand and collapse the episodes, so no "Expand all" here.
+            <FileMenuButton
+              label={`More for ${group.kind === "season" ? `${group.series.name}, ${seasonLabel(group.season.season)}` : group.series.name}`}
+              className="h-8 w-8"
+              input={() => ({
+                files,
+                work,
+                actions: fileMenu.actions,
+                asks: fileMenu.asks,
+                season: group.kind === "season" ? group.season.id : null,
+              })}
+            />
+          )}
+        </div>
+        {/* The buttons share the row of the language and wrap below it, so the title keeps its width
+            with the folder sidebar open or zoomed in (D222). */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          {first !== undefined && (
+            <div className="flex min-w-0 grow flex-wrap items-center gap-1.5">
+              <OriginalLanguageChip
+                file={first}
+                locked={locked}
+                onOpen={() => setLanguageOpen(true)}
+              />
+              <OriginalLanguageSource file={first} onConfirm={confirmMatch} />
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5">
             <QuickEditButton
               quickEdit={null}
               count={quickEditable.length}
@@ -175,33 +212,8 @@ export function GroupView({
                 );
               })}
             </div>
-            {fileMenu !== undefined && (
-              // The same entries as a right-click on its heading in the list, for all its episodes; its
-              // own buttons above expand and collapse the episodes, so no "Expand all" here.
-              <FileMenuButton
-                label={`More for ${group.kind === "season" ? `${group.series.name}, ${seasonLabel(group.season.season)}` : group.series.name}`}
-                className="h-8 w-8"
-                input={() => ({
-                  files,
-                  work,
-                  actions: fileMenu.actions,
-                  asks: fileMenu.asks,
-                  season: group.kind === "season" ? group.season.id : null,
-                })}
-              />
-            )}
           </div>
         </div>
-        {first !== undefined && (
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <OriginalLanguageChip
-              file={first}
-              locked={files.some((f) => work.locked(f.path))}
-              onOpen={() => setLanguageOpen(true)}
-            />
-            <OriginalLanguageSource file={first} />
-          </div>
-        )}
         {!bulk && (
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1 truncate">Episodes that need review start open.</span>
