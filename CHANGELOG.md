@@ -70,6 +70,8 @@ new features, a new patch version (0.1.1) only fixes.
   another key in `authorized_keys`.
 - **mpv:** playing a cue no longer blocks the window, and a jump right after the start works.
 - **silero** can be switched on again; its installation had failed since 2026-12-17.
+- **Linux:** updated the D-Bus library (zbus) because of known security holes (RUSTSEC-2026-0724,
+  RUSTSEC-2026-0740, RUSTSEC-2026-0741).
 
 ## [0.11.0] – 2026-12-11
 
