@@ -53,9 +53,11 @@ Linux: build from source (see below). Pretty much untested so far, see the statu
   corrected by hand. Without a key Muxo works with the languages in the files.
 - **Remux and quick edit** as background jobs with progress, cancel and retry; they survive a restart.
   Remuxed files are named by a template from the TMDB title ("Das Boot (1981).mkv",
-  "Series - S01E03.mkv"), and Muxo reads each new file back to check it matches the plan. While
-  jobs run the PC stays awake, and when they are done Muxo can shut it down, hibernate or put it
-  to sleep, and put a server to sleep over SSH (with keep-on times, for example for a backup).
+  "Series - S01E03.mkv"), and Muxo reads each new file back to check it matches the plan. Files
+  that are incomplete or were changed since their analysis are refused. While jobs run the PC
+  stays awake, and when they are done Muxo can shut it down, hibernate or put it to sleep, and
+  put a server to sleep over SSH (with keep-on times, for example for a backup).
+  Before Muxo sends an SSH password it shows the server's fingerprint for you to confirm.
 - **Activity center** in the bottom bar: what is running, what needs you (with buttons to retry,
   confirm or jump to the file) and what finished today, plus the state of tools and services.
   When the jobs end while Muxo is in the background, the taskbar button flashes and a desktop
@@ -77,8 +79,8 @@ Linux: build from source (see below). Pretty much untested so far, see the statu
   another speed (PAL) is stretched to fit.
 - **Tools:** Muxo finds MKVToolNix, ffmpeg, mpv, LAPSE, alass and 7-Zip, shows their versions and,
   on Windows, downloads and installs MKVToolNix, ffmpeg and mpv itself (with checksum, backup and
-  rollback); LAPSE, alass and the Python sync engines it installs on both systems. On Linux it shows
-  the package to install for the rest.
+  rollback); LAPSE, alass and the Python sync engines it installs on both systems, the Python
+  engines in fixed versions with checksums. On Linux it shows the package to install for the rest.
 - **Settings** save by themselves a moment after a change, with Undo, and a search field finds
   pages and options by name. A backup holds the settings, rules, servers and favourite folders,
   and if you like the API keys and logins too, encrypted with a password of your own.
@@ -143,14 +145,17 @@ Checks:
 npm run typecheck && npm run lint && npm test
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
-cargo test --workspace   # needs mkvmerge and ffprobe, see below
+cargo test --workspace   # needs external tools, see below
 ```
 
 GitHub Actions runs these checks on Linux for every push to `main` (`.github/workflows/ci.yml`),
-with the unit tests only (`cargo test --workspace --lib`) and `cargo deny check`.
+with the unit tests, the integration tests that need only MKVToolNix and ffmpeg, and
+`cargo deny check`.
 
 The tests in `core/tests/` run against the small, synthetic MKV files in `tests/fixtures/` and need
-`mkvmerge` and `ffprobe`: in `tools/`, on the `PATH`, or via `MUXO_MKVMERGE` and `MUXO_FFPROBE`.
+MKVToolNix and ffmpeg: in `tools/`, on the `PATH`, or via `MUXO_MKVMERGE`, `MUXO_MKVPROPEDIT`,
+`MUXO_FFPROBE` and `MUXO_FFMPEG`. The sync and installation tests also need alass, LAPSE, mpv and
+Muxo's Python with the sync engines.
 `cargo test` also regenerates the TypeScript bindings in `src/bindings.ts`.
 
 ## Project layout
