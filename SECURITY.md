@@ -23,8 +23,8 @@ Muxo is a local desktop app without a server or accounts. Relevant are in partic
 - **Tool downloads** (MKVToolNix, ffmpeg, alass, Python): Muxo connects only to a fixed list of
   hosts over HTTPS, checks every redirect against that list and verifies the published SHA-256
   before it installs anything. A way around any of these checks is a vulnerability. The sync
-  engines (ffsubsync, autosubsync) are then installed by `pip` from PyPI over HTTPS, without
-  pinned hashes.
+  engines (ffsubsync, autosubsync) are then installed by `pip` over HTTPS, only in
+  the versions and with the SHA-256 hashes built into Muxo.
 - **External programs** (`mkvmerge`, `mkvpropedit`, `ffprobe`, `ffmpeg`, `mpv`, `alass`, 7-Zip):
   file names, track names and subtitle files come from untrusted media. If such content can inject
   arguments or commands, or make Muxo write outside the chosen output folder, it is a vulnerability.

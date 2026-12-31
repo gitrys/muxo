@@ -7,16 +7,69 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.12.0] – 2026-12-31
+
 ### Added
 
 - **Expand all / Collapse all in the Online subtitles list:** right-click a series or season
   heading to open or close all seasons of that series at once, as in Main.
+- **Confirm for a whole season:** an uncertain TMDB match can be confirmed right in the head of a
+  season or series, as at a single file.
+- **Online subtitles name the languages without a result** ("No results in German.").
+- **Server fingerprint before the SSH password:** when you set up a server, Muxo shows the
+  fingerprint of its key and sends the password only after you confirmed it.
 
 ### Changed
 
 - **Season and series matrix in the profile's order:** the rows follow the order the profile gives
   the tracks (e.g. Forced before Full subtitles), even when a track is missing in some episodes,
   instead of the track order of the first episode.
+- **States you can tell without colour:** the matrix marks removed tracks with an x and partly kept
+  ones with a minus, and flags of removed tracks are grey. Checkboxes, lists and scrollbars are
+  dark in the dark versions.
+- **The remux button leaves out files that are done** and says how many need a review. "Remux
+  again" still writes a done file once more.
+- **Sync engines in fixed versions:** ffsubsync, autosubsync, PyTorch and silero are installed in
+  versions fixed by Muxo and checked against their SHA-256. What is already installed stays until
+  you reinstall or update Muxo's Python.
+- **Shorter messages:** a message about many files names three and counts the rest; "Copy" still
+  copies all.
+
+### Fixed
+
+- **Remux and Edit in place**
+  - refuse a file that was changed since its analysis;
+  - refuse an MKV that is incomplete, e.g. from a copy that broke off, and report a result that is
+    clearly shorter than its source. Audio sync refuses incomplete files too.
+- **Tracks and rules**
+  - Audio that may be the original stays, with a note under Review, while the original language is
+    unknown; before, it could be removed without a word.
+  - A short forced subtitle no longer replaces a full one of the same name and language.
+  - A film of the same name from another year no longer counts as a sure TMDB match.
+  - Subtitle file names give only real language codes (`Film.jp.srt` made the remux fail), and
+    names in every script are matched with their video.
+- **Subtitles**
+  - "Shift" and Visual sync no longer move lines with differently written times to the start of the
+    film.
+  - SRT files with spaces in empty lines, or empty lines within a cue, keep all their text.
+  - Sync to audio is right for audio tracks that start late.
+  - Visual sync keeps to its lines after "Remove HI".
+  - Jimaku no longer offers files of another season.
+- **Audio sync:** replacing a file forgets the offset of the old one, and a small limit for decoded
+  audio no longer makes Muxo decode again and again.
+- **File list and jobs**
+  - Files on a server that is off at the start keep their analysis and "Done".
+  - "Retry" no longer runs beside another job of the same file.
+  - Changes that could not be saved are saved with the next one.
+- **Settings and backup**
+  - "Reset to defaults" holds, and saving no longer takes the cursor out of a field.
+  - A backup can be restored even when the current database is damaged, and restored keys count at
+    once.
+  - Removing a key while the system keyring is locked now says that it failed.
+- **Servers:** a new server closes its form and uses the SSH password; the setup no longer breaks
+  another key in `authorized_keys`.
+- **mpv:** playing a cue no longer blocks the window, and a jump right after the start works.
+- **silero** can be switched on again; its installation had failed since 2026-12-17.
 
 ## [0.11.0] – 2026-12-11
 
@@ -479,7 +532,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/gitrys/muxo/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/gitrys/muxo/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/gitrys/muxo/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/gitrys/muxo/compare/v0.9.0...v0.10.0
